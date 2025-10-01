@@ -1,7 +1,7 @@
 import { io, Socket } from 'socket.io-client';
 
 // Create a socket connection to the backend
-const socket: Socket = io('http://localhost:5000');
+const socket: Socket = io(import.meta.env.VITE_BACKEND_URL);
 
 // Event types for type safety
 export interface GitHubEvent {
