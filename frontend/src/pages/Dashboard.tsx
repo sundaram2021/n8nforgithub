@@ -21,13 +21,12 @@ import { encrypt, getEncryptionKey } from "@/lib/crypto";
 import { useToast } from "@/hooks/use-toast";
 
 const Dashboard = () => {
-  const { toast } = useToast()
+  const { toast } = useToast();
   const navigate = useNavigate();
   const { user } = useSupabaseAuth();
   const [isTokenDialogOpen, setIsTokenDialogOpen] = useState(false);
   const [githubToken, setGithubToken] = useState("");
-  const [isSaving, setIsSaving] = useState(false); // Add this
-
+  const [isSaving, setIsSaving] = useState(false);
 
   const handleSaveToken = async () => {
     if (!user?.id) {
@@ -39,29 +38,91 @@ const Dashboard = () => {
       return;
     }
 
+    if (!githubToken.trim()) {
+      toast({
+        variant: 'destructive',
+        title: 'Error',
+        description: "Please enter a valid token"
+      });
+      return;
+    }
+
     setIsSaving(true);
 
     try {
-      const key = await getEncryptionKey();
+      console.log("Step 1: Getting encryption key...");
+
+      // Add timeout to encryption key retrieval
+      const keyPromise = getEncryptionKey();
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Encryption key timeout')), 5000)
+      );
+      const key = await Promise.race([keyPromise, timeoutPromise]) as CryptoKey;
+
+      console.log("Step 2: Encrypting token...");
       const encrypted = await encrypt(githubToken, key);
 
-      const { error } = await supabase
+      console.log("Step 3: Checking for existing token...");
+
+      // First, try to delete existing token if it exists
+      const { error: deleteError } = await supabase
         .from('github_pat')
-        .insert({ user_id: user.id, user_pat: encrypted });
+        .delete()
+        .eq('user_id', user.id);
+
+      if (deleteError) {
+        console.log("No existing token to delete or delete failed:", deleteError.message);
+      }
+
+      console.log("Step 4: Inserting new token...");
+
+      // Now insert the new token
+      const { data, error } = await supabase
+        .from('github_pat')
+        .insert({
+          user_id: user.id,
+          user_pat: encrypted
+        })
+        .select();
 
       if (error) {
+        console.error("Supabase error:", error);
         throw new Error(`Failed to save token: ${error.message}`);
       }
 
+      console.log("Step 5: Token saved successfully:", data);
+
+      toast({
+        title: "Success",
+        description: "GitHub token saved successfully"
+      });
+
+      setGithubToken("");
       setIsTokenDialogOpen(false);
-      navigate("/repositories");
-    } catch (error) {
-      console.error("Failed to save token:", error);
+
+      // Small delay before navigation to ensure state updates
+      setTimeout(() => {
+        navigate("/repositories");
+      }, 100);
+
+    } catch (error: any) {
+      console.error("Full error in handleSaveToken:", error);
+
+      let errorMessage = "Failed to save token";
+
+      if (error.message?.includes('VITE_ENCRYPTION_KEY')) {
+        errorMessage = "Encryption key not configured. Please check environment variables.";
+      } else if (error.message?.includes('timeout')) {
+        errorMessage = "Operation timed out. Please try again.";
+      } else if (error.message) {
+        errorMessage = error.message;
+      }
+
       toast({
         variant: "destructive",
         title: "Error",
-        description: error.message,
-      })
+        description: errorMessage,
+      });
     } finally {
       setIsSaving(false);
     }
@@ -99,25 +160,26 @@ const Dashboard = () => {
               Please provide a GitHub Personal Access Token with admin privileges to create webhooks for this repository.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-4">
-            <Alert>
-              <AlertDescription className="text-xs sm:text-sm">
-                <p className="mb-2">
-                  This token is used only to create webhooks and will be securely encrypted.
-                  You can create one at GitHub's token settings page.
-                </p>
-                <a
-                  href="https://github.com/settings/tokens/new"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center text-primary hover:underline text-xs sm:text-sm"
-                >
-                  Create a new token
-                  <ExternalLink className="ml-1 h-3 w-3 sm:h-4 sm:w-4" />
-                </a>
-              </AlertDescription>
-            </Alert>
-            <form onSubmit={(e) => { e.preventDefault(); handleSaveToken(); }}>
+          <form onSubmit={(e) => { e.preventDefault(); handleSaveToken(); }}>
+            <div className="flex flex-col gap-4">
+              <Alert>
+                <AlertDescription className="text-xs sm:text-sm">
+                  <p className="mb-2">
+                    This token is used only to create webhooks and will be securely encrypted.
+                    You can create one at GitHub's token settings page.
+                  </p>
+                  <a
+                    href="https://github.com/settings/tokens/new"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center text-primary hover:underline text-xs sm:text-sm"
+                  >
+                    Create a new token
+                    <ExternalLink className="ml-1 h-3 w-3 sm:h-4 sm:w-4" />
+                  </a>
+                </AlertDescription>
+              </Alert>
+
               <div className="flex flex-col gap-2">
                 <Label htmlFor="github-token" className="text-sm">Personal Access Token</Label>
                 <Input
@@ -127,6 +189,7 @@ const Dashboard = () => {
                   value={githubToken}
                   onChange={(e) => setGithubToken(e.target.value)}
                   className="bg-background border-input text-sm"
+                  disabled={isSaving}
                 />
                 <p className="text-xs sm:text-sm text-muted-foreground">
                   Required scopes: <code className="bg-muted px-1 rounded text-xs">admin:repo_hook</code>, <code className="bg-muted px-1 rounded text-xs">repo</code>
@@ -137,8 +200,12 @@ const Dashboard = () => {
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => setIsTokenDialogOpen(false)}
+                  onClick={() => {
+                    setIsTokenDialogOpen(false);
+                    setGithubToken("");
+                  }}
                   className="w-full sm:w-auto text-sm"
+                  disabled={isSaving}
                 >
                   Cancel
                 </Button>
@@ -147,13 +214,11 @@ const Dashboard = () => {
                   disabled={!githubToken.trim() || isSaving}
                   className="w-full sm:w-auto text-sm"
                 >
-                  {isSaving ? "loading..." : "Continue"}
+                  {isSaving ? "Saving..." : "Continue"}
                 </Button>
               </div>
-            </form>
-
-          </div>
-
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
     </div>
