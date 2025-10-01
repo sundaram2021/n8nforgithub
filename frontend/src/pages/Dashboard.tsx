@@ -29,19 +29,6 @@ const Dashboard = () => {
   const [isSaving, setIsSaving] = useState(false);
 
   const handleSaveToken = async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    console.log("Current session:", session);
-    console.log("User from hook:", user);
-
-    if (!session) {
-      toast({
-        variant: 'destructive',
-        title: 'Error',
-        description: "Not authenticated. Please log in again."
-      });
-      navigate('/login');
-      return;
-    }
     if (!user?.id) {
       toast({
         variant: 'destructive',
@@ -63,6 +50,27 @@ const Dashboard = () => {
     setIsSaving(true);
 
     try {
+      // Debug environment
+      console.log("Environment check:", {
+        hasSupabaseUrl: !!import.meta.env.VITE_SUPABASE_URL,
+        hasSupabaseKey: !!import.meta.env.VITE_SUPABASE_ANON_KEY,
+        hasEncryptionKey: !!import.meta.env.VITE_ENCRYPTION_KEY,
+        supabaseUrl: import.meta.env.VITE_SUPABASE_URL?.slice(0, 30) + '...',
+        userId: user?.id
+      });
+
+      // Check Supabase connection
+      const { data: connectionTest, error: connError } = await supabase
+        .from('github_pat')
+        .select('count')
+        .limit(1);
+
+      console.log("Supabase connection test:", { connectionTest, connError });
+
+      if (connError) {
+        throw new Error(`Supabase connection failed: ${connError.message}`);
+      }
+
       console.log("Step 1: Getting encryption key...");
 
       // Add timeout to encryption key retrieval
@@ -79,50 +87,26 @@ const Dashboard = () => {
 
       // Wrap the entire database operation in a timeout
       const saveOperation = async () => {
-        // First check if token exists
-        const { data: existingToken, error: selectError } = await supabase
+        console.log("Attempting direct insert/update...");
+
+        // Try the simplest possible upsert
+        const { data, error } = await supabase
           .from('github_pat')
-          .select('user_id')
-          .eq('user_id', user.id)
-          .maybeSingle();
+          .upsert({
+            user_id: user.id,
+            user_pat: encrypted
+          })
+          .select();
 
-        if (selectError) {
-          console.error("Select error:", selectError);
-          throw new Error(`Failed to check existing token: ${selectError.message}`);
-        }
-
-        console.log("Existing token check:", existingToken);
-
-        let data, error;
-
-        if (existingToken) {
-          // Update existing token
-          console.log("Updating existing token...");
-          const result = await supabase
-            .from('github_pat')
-            .update({ user_pat: encrypted })
-            .eq('user_id', user.id)
-            .select();
-
-          data = result.data;
-          error = result.error;
-        } else {
-          // Insert new token
-          console.log("Inserting new token...");
-          const result = await supabase
-            .from('github_pat')
-            .insert({
-              user_id: user.id,
-              user_pat: encrypted
-            })
-            .select();
-
-          data = result.data;
-          error = result.error;
-        }
+        console.log("Upsert result:", { data, error });
 
         if (error) {
-          console.error("Supabase save error:", error);
+          console.error("Supabase save error details:", {
+            message: error.message,
+            details: error.details,
+            hint: error.hint,
+            code: error.code
+          });
           throw new Error(`Failed to save token: ${error.message}`);
         }
 
@@ -131,7 +115,7 @@ const Dashboard = () => {
 
       // Add 10 second timeout for database operations
       const dbTimeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Database operation timeout')), 10000)
+        setTimeout(() => reject(new Error('Database operation timeout - Check Supabase RLS policies and network connection')), 10000)
       );
 
       const data = await Promise.race([saveOperation(), dbTimeoutPromise]);
