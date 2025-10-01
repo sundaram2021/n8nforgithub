@@ -97,7 +97,7 @@ const Dashboard = () => {
             <Alert>
               <AlertDescription className="text-xs sm:text-sm">
                 <p className="mb-2">
-                  This token is used only to create webhooks and will not be stored.
+                  This token is used only to create webhooks and will be securely encrypted.
                   You can create one at GitHub's token settings page.
                 </p>
                 <a
