@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node --watch ./src/index.js",
-    "build": "node ./src/index.js"
+    "build": "echo 'Building backend application...' && npm install"
   },
   "keywords": [],
   "author": "",
