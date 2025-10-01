@@ -1,0 +1,62 @@
+import { Play, Save, Square, Edit } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+interface WorkflowActionsProps {
+    isWorkflowRunning: boolean;
+    isSaving: boolean;
+    hasWorkflowId: boolean;
+    isEditingName: boolean;
+    handleSave: () => void;
+    handleRun: () => void;
+    setIsEditingName: (editing: boolean) => void;
+}
+
+export const WorkflowActions = ({
+    isWorkflowRunning,
+    isSaving,
+    hasWorkflowId,
+    isEditingName,
+    handleSave,
+    handleRun,
+    setIsEditingName
+}: WorkflowActionsProps) => {
+    return (
+        <div className="flex flex-wrap items-center gap-2">
+            {/* Save */}
+            {(!hasWorkflowId || isEditingName || !isWorkflowRunning) && (
+                <Button
+                    variant="outline"
+                    size="sm"
+                    className="flex items-center"
+                    onClick={handleSave}
+                    disabled={isSaving || isWorkflowRunning}
+                >
+                    <Save className="mr-2 h-4 w-4" />
+                    <span className="hidden xs:inline">
+                        {isSaving ? "Saving..." : "Save"}
+                    </span>
+                </Button>
+            )}
+
+            {/* Run/Stop */}
+            <Button
+                size="sm"
+                className={`flex items-center ${isWorkflowRunning ? 'bg-destructive hover:bg-destructive/90' : 'bg-success text-success-foreground hover:bg-success/90'}`}
+                onClick={handleRun}
+                disabled={!hasWorkflowId}
+            >
+                {isWorkflowRunning ? (
+                    <>
+                        <Square className="mr-2 h-4 w-4" />
+                        <span className="hidden xs:inline">Stop Workflow</span>
+                    </>
+                ) : (
+                    <>
+                        <Play className="mr-2 h-4 w-4" />
+                        <span className="hidden xs:inline">Run Workflow</span>
+                    </>
+                )}
+            </Button>
+        </div>
+    );
+};

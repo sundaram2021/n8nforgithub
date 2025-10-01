@@ -1,0 +1,157 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* GitHub Dark Theme Design System - Modern Workflow Automation */
+
+@layer base {
+  :root {
+    /* GitHub Dark Theme Colors */
+    --background: 220 13% 9%;
+    --foreground: 220 9% 85%;
+
+    --card: 220 13% 11%;
+    --card-foreground: 220 9% 85%;
+
+    --popover: 220 13% 11%;
+    --popover-foreground: 220 9% 85%;
+
+    --primary: 213 93% 68%;
+    --primary-foreground: 220 13% 9%;
+
+    --secondary: 220 13% 15%;
+    --secondary-foreground: 220 9% 85%;
+
+    --muted: 220 13% 15%;
+    --muted-foreground: 220 9% 60%;
+
+    --accent: 213 93% 68%;
+    --accent-foreground: 220 13% 9%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 220 9% 85%;
+
+    --success: 134 61% 51%;
+    --success-foreground: 220 13% 9%;
+
+    --warning: 45 100% 51%;
+    --warning-foreground: 220 13% 9%;
+
+    --border: 220 13% 18%;
+    --input: 220 13% 18%;
+    --ring: 213 93% 68%;
+
+    --radius: 0.75rem;
+
+    /* GitHub Workflow Specific */
+    --node-github: 213 93% 68%;
+    --node-trigger: 134 61% 51%;
+    --node-action: 268 83% 58%;
+    --node-condition: 45 100% 51%;
+    
+    /* Canvas */
+    --canvas-bg: 220 13% 9%;
+    --canvas-grid: 220 13% 12%;
+    --canvas-dot: 220 9% 25%;
+    
+    /* Sidebar */
+    --sidebar-bg: 220 13% 11%;
+    --sidebar-border: 220 13% 18%;
+    
+    /* Animations */
+    --transition-smooth: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    --transition-spring: all 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+    
+    /* Shadows */
+    --shadow-glow: 0 0 20px hsl(var(--primary) / 0.3);
+    --shadow-node: 0 4px 20px hsl(220 13% 5% / 0.4);
+    --shadow-elevated: 0 8px 40px hsl(220 13% 5% / 0.6);
+
+    --sidebar-background: 0 0% 98%;
+
+    --sidebar-foreground: 240 5.3% 26.1%;
+
+    --sidebar-primary: 240 5.9% 10%;
+
+    --sidebar-primary-foreground: 0 0% 98%;
+
+    --sidebar-accent: 240 4.8% 95.9%;
+
+    --sidebar-accent-foreground: 240 5.9% 10%;
+
+    --sidebar-border: 220 13% 91%;
+
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+
+  .dark {
+    /* Dark mode inherits the same GitHub dark theme */
+    --background: 220 13% 9%;
+    --foreground: 220 9% 85%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+  
+  /* React Flow Styles */
+  .react-flow__node {
+    @apply rounded-lg shadow-[var(--shadow-node)] transition-[var(--transition-smooth)];
+  }
+  
+  .react-flow__node:hover {
+    @apply shadow-[var(--shadow-elevated)];
+  }
+  
+  .react-flow__node.selected {
+    @apply shadow-[var(--shadow-glow)];
+  }
+  
+  .react-flow__edge {
+    @apply transition-[var(--transition-smooth)];
+  }
+  
+  .react-flow__edge.selected .react-flow__edge-path {
+    stroke: hsl(var(--primary));
+    stroke-width: 3;
+  }
+  
+  .react-flow__controls {
+    @apply bg-card border-border rounded-lg shadow-[var(--shadow-node)];
+  }
+  
+  .react-flow__controls button {
+    @apply bg-transparent border-border text-foreground hover:bg-muted;
+  }
+  
+  .react-flow__minimap {
+    @apply bg-card border-border rounded-lg shadow-[var(--shadow-node)];
+  }
+  
+  /* Custom animations */
+  .node-pulse {
+    animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+  
+  @keyframes pulse {
+    0%, 100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.7;
+    }
+  }
+  
+  .drag-preview {
+    @apply opacity-50 scale-95 transition-[var(--transition-smooth)];
+  }
+}
+
+
