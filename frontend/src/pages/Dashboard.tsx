@@ -26,6 +26,8 @@ const Dashboard = () => {
   const { user } = useSupabaseAuth();
   const [isTokenDialogOpen, setIsTokenDialogOpen] = useState(false);
   const [githubToken, setGithubToken] = useState("");
+  const [isSaving, setIsSaving] = useState(false); // Add this
+
 
   const handleSaveToken = async () => {
     if (!user?.id) {
@@ -36,6 +38,8 @@ const Dashboard = () => {
       });
       return;
     }
+
+    setIsSaving(true);
 
     try {
       const key = await getEncryptionKey();
@@ -58,6 +62,8 @@ const Dashboard = () => {
         title: "Error",
         description: error.message,
       })
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -111,39 +117,43 @@ const Dashboard = () => {
                 </a>
               </AlertDescription>
             </Alert>
+            <form onSubmit={(e) => { e.preventDefault(); handleSaveToken(); }}>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="github-token" className="text-sm">Personal Access Token</Label>
+                <Input
+                  id="github-token"
+                  type="password"
+                  placeholder="ghp_..."
+                  value={githubToken}
+                  onChange={(e) => setGithubToken(e.target.value)}
+                  className="bg-background border-input text-sm"
+                />
+                <p className="text-xs sm:text-sm text-muted-foreground">
+                  Required scopes: <code className="bg-muted px-1 rounded text-xs">admin:repo_hook</code>, <code className="bg-muted px-1 rounded text-xs">repo</code>
+                </p>
+              </div>
 
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="github-token" className="text-sm">Personal Access Token</Label>
-              <Input
-                id="github-token"
-                type="password"
-                placeholder="ghp_..."
-                value={githubToken}
-                onChange={(e) => setGithubToken(e.target.value)}
-                className="bg-background border-input text-sm"
-              />
-              <p className="text-xs sm:text-sm text-muted-foreground">
-                Required scopes: <code className="bg-muted px-1 rounded text-xs">admin:repo_hook</code>, <code className="bg-muted px-1 rounded text-xs">repo</code>
-              </p>
-            </div>
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsTokenDialogOpen(false)}
+                  className="w-full sm:w-auto text-sm"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={!githubToken.trim() || isSaving}
+                  className="w-full sm:w-auto text-sm"
+                >
+                  {isSaving ? "loading..." : "Continue"}
+                </Button>
+              </div>
+            </form>
 
-            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
-              <Button
-                variant="outline"
-                onClick={() => setIsTokenDialogOpen(false)}
-                className="w-full sm:w-auto text-sm"
-              >
-                Cancel
-              </Button>
-              <Button
-                onClick={handleSaveToken}
-                disabled={!githubToken.trim()}
-                className="w-full sm:w-auto text-sm"
-              >
-                Continue
-              </Button>
-            </div>
           </div>
+
         </DialogContent>
       </Dialog>
     </div>
