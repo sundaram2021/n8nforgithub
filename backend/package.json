@@ -5,7 +5,8 @@
   "main": "./src/index.js",
   "type": "module",
   "scripts": {
-    "start": "node --watch ./src/index.js"
+    "start": "node --watch ./src/index.js",
+    "build": "node ./src/index.js"
   },
   "keywords": [],
   "author": "",
