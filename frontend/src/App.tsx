@@ -31,7 +31,7 @@ const App = () => (
           <Routes>
             <Route path="/" element={<Index />} />
             <Route path="/login" element={<Login />} />
-            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/dashboard/" element={<Dashboard />} />
             <Route path="/repositories" element={<RepositorySelect />} />
             <Route path="/workflow/new" element={<WorkflowPage />} />
             <Route path="/workflow/:owner/:reponame" element={<WorkflowPage />} />
