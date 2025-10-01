@@ -29,6 +29,19 @@ const Dashboard = () => {
   const [isSaving, setIsSaving] = useState(false);
 
   const handleSaveToken = async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    console.log("Current session:", session);
+    console.log("User from hook:", user);
+
+    if (!session) {
+      toast({
+        variant: 'destructive',
+        title: 'Error',
+        description: "Not authenticated. Please log in again."
+      });
+      navigate('/login');
+      return;
+    }
     if (!user?.id) {
       toast({
         variant: 'destructive',
@@ -62,35 +75,68 @@ const Dashboard = () => {
       console.log("Step 2: Encrypting token...");
       const encrypted = await encrypt(githubToken, key);
 
-      console.log("Step 3: Checking for existing token...");
+      console.log("Step 3: Saving to database with timeout...");
 
-      // First, try to delete existing token if it exists
-      const { error: deleteError } = await supabase
-        .from('github_pat')
-        .delete()
-        .eq('user_id', user.id);
+      // Wrap the entire database operation in a timeout
+      const saveOperation = async () => {
+        // First check if token exists
+        const { data: existingToken, error: selectError } = await supabase
+          .from('github_pat')
+          .select('user_id')
+          .eq('user_id', user.id)
+          .maybeSingle();
 
-      if (deleteError) {
-        console.log("No existing token to delete or delete failed:", deleteError.message);
-      }
+        if (selectError) {
+          console.error("Select error:", selectError);
+          throw new Error(`Failed to check existing token: ${selectError.message}`);
+        }
 
-      console.log("Step 4: Inserting new token...");
+        console.log("Existing token check:", existingToken);
 
-      // Now insert the new token
-      const { data, error } = await supabase
-        .from('github_pat')
-        .insert({
-          user_id: user.id,
-          user_pat: encrypted
-        })
-        .select();
+        let data, error;
 
-      if (error) {
-        console.error("Supabase error:", error);
-        throw new Error(`Failed to save token: ${error.message}`);
-      }
+        if (existingToken) {
+          // Update existing token
+          console.log("Updating existing token...");
+          const result = await supabase
+            .from('github_pat')
+            .update({ user_pat: encrypted })
+            .eq('user_id', user.id)
+            .select();
 
-      console.log("Step 5: Token saved successfully:", data);
+          data = result.data;
+          error = result.error;
+        } else {
+          // Insert new token
+          console.log("Inserting new token...");
+          const result = await supabase
+            .from('github_pat')
+            .insert({
+              user_id: user.id,
+              user_pat: encrypted
+            })
+            .select();
+
+          data = result.data;
+          error = result.error;
+        }
+
+        if (error) {
+          console.error("Supabase save error:", error);
+          throw new Error(`Failed to save token: ${error.message}`);
+        }
+
+        return data;
+      };
+
+      // Add 10 second timeout for database operations
+      const dbTimeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Database operation timeout')), 10000)
+      );
+
+      const data = await Promise.race([saveOperation(), dbTimeoutPromise]);
+
+      console.log("Step 4: Token saved successfully:", data);
 
       toast({
         title: "Success",

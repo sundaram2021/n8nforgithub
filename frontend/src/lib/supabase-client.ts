@@ -5,7 +5,15 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY!;
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey,{
     auth: {
-    storage: localStorage,
     persistSession: true,
     autoRefreshToken: true,
-}});
+    },
+    db: {
+        schema: 'public'
+    },
+    global: {
+        headers: {
+        'x-client-info': 'n8nforgithub'
+        }
+    }
+});
