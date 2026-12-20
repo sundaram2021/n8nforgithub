@@ -197,3 +197,98 @@ test('retries reuse a confirmed AI match without sending text twice', async t =>
   assert.equal(classifications, 1);
   assert.equal(writes, 2);
 });
+
+test('one delivery queues each matching workflow atomically and only once', async t => {
+  const f = await fixture(t);
+  const rule = { id: 'flow', repo: 'owner/project', repoId: 42, ownerId: 'owner',
+    tokenEnv: 'PROJECT_TOKEN', actors: [5], labels: ['triage'] };
+  const rules = [rule,
+    { ...rule, id: 'second', tokenEnv: 'SECOND_TOKEN', labels: ['backend', 'bug'] },
+    { ...rule, id: 'another-user', ownerId: 'other' },
+    { ...rule, id: 'other-repo', repo: 'owner/other', repoId: 101 },
+    { ...rule, id: 'restricted', actors: [10] },
+  ];
+  Object.assign(f.services.env, { ISSUE_LABEL_WORKFLOW_ID: '', WORKFLOW_RULES: JSON.stringify(rules),
+    PROJECT_TOKEN: 'first-token', SECOND_TOKEN: 'second-token' });
+  f.services.loadWorkflow = async id => {
+    const rule = rules.find(item => item.id === id);
+    return { ...workflow, id, repo_name: rule.repo, user_id: rule.ownerId };
+  };
+  const results = [];
+  f.services.request = async (url, options) => {
+    const labels = JSON.parse(options.body).labels;
+    results.push([options.headers.Authorization, labels]);
+    return Response.json(labels.map(name => ({ name })));
+  };
+  await f.restart();
+  assert.equal((await f.send()).status, 202);
+  assert.equal(await (await f.send()).text(), 'Duplicate delivery');
+  assert.equal((await f.list()).length, 1);
+  for (const { id } of rules.slice(2)) {
+    const { runs } = await (await f.api('/workflows/' + id + '/runs')).json();
+    assert.deepEqual(runs, []);
+  }
+  await Promise.all([f.tick(), f.tick()]);
+  assert.equal(await f.tick(), false);
+  assert.deepEqual(results, [
+    ['Bearer first-token', ['triage']], ['Bearer second-token', ['backend', 'bug']],
+  ]);
+  const { runs, approval } = await (await f.api('/workflows/second/runs')).json();
+  assert.deepEqual(approval, { labels: ['backend', 'bug'], ai: false });
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].status, 'completed');
+  assert.equal((await f.list())[0].status, 'completed');
+  assert.notEqual(runs[0].id, (await f.list())[0].id);
+});
+
+test('a local chat server can classify without an API key and never receives external credentials', async t => {
+  const { createServer } = await import('node:http');
+  const f = await fixture(t);
+  const calls = [];
+  const model = createServer(async (req, res) => {
+    let body = '';
+    for await (const part of req) body += part;
+    calls.push({ path: req.url, headers: req.headers, body: JSON.parse(body) });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '{"match":true}' } }] }));
+  });
+  model.listen(0, '127.0.0.1');
+  await once(model, 'listening');
+  t.after(() => model.close());
+  const local = 'http://127.0.0.1:' + model.address().port + '/v1';
+  const instruction = 'Does the issue concern a bug?';
+  Object.assign(f.services.env, { AI_MATCH_INSTRUCTION: instruction, AI_MATCH_OPENAI_KEY: 'never-send-this',
+    AI_MATCH_MODEL: 'local-test', ISSUE_LABEL_ACTOR_IDS: '5', AI_MATCH_BASE_URL: local,
+    AI_MATCH_FORMAT: 'plain', AI_MATCH_BODY_LIMIT: '5' });
+  f.services.loadWorkflow = async () => ({ ...workflow, elements: [
+    ...workflow.elements.slice(0, 2),
+    { id: 'm', data: { type: 'agent', templateId: 'ai-match', config: { instruction } } },
+    { source: 'a', target: 'm' }, { source: 'm', target: 'b' },
+  ] });
+  const mockGitHub = f.services.request;
+  f.services.request = (url, args) => url === local + '/chat/completions' ? fetch(url, args) : mockGitHub(url, args);
+  await f.restart();
+  await f.send();
+  await f.tick();
+  assert.equal((await f.list())[0].status, 'completed');
+  assert.equal(f.calls.length, 1);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, '/v1/chat/completions');
+  assert.equal(calls[0].headers.authorization, undefined);
+  assert.equal(calls[0].body.response_format, undefined);
+  assert.equal(calls[0].body.temperature, 0);
+  assert.equal(calls[0].body.max_tokens, 256);
+  assert.equal(JSON.parse(calls[0].body.messages[1].content).body, 'sensi');
+  assert.doesNotMatch(JSON.stringify(calls), /never-send-this|sensitive-test-token|sensitive-issue-body/);
+});
+
+test('the runs panel discloses approved labels and AI permission only to the verified owner', async t => {
+  const f = await fixture(t);
+  assert.deepEqual(await (await f.api()).json(), {
+    runs: [], approval: { labels: ['triage'], ai: false },
+  });
+  assert.deepEqual(await (await f.api(endpoint, 'other')).json(), { runs: [] });
+  f.services.loadWorkflow = async () => ({ ...workflow, user_id: 'other' });
+  await f.restart();
+  assert.equal((await f.api()).status, 404);
+});

@@ -147,7 +147,7 @@ export default function WorkflowCanvas({
         const wide = (reactFlowWrapper.current?.clientWidth ?? 0) >= 760;
         setNodes(wide ? draft.nodes.map((node, i) => ({
           ...node,
-          position: { x: [0, 252, 572, 892][i], y: node.data.type === 'trigger' || node.data.type === 'action' ? 86 : 0 },
+          position: { x: [0, 252, 572, 892][i], y: node.data.type === 'trigger' ? 61 : node.data.type === 'action' ? 86 : 0 },
           targetPosition: Position.Left,
           sourcePosition: Position.Right,
         })) : draft.nodes);

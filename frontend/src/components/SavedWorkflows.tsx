@@ -24,7 +24,7 @@ export function SavedWorkflows({ userId }: { userId: string }) {
   return (
     <section aria-label="Saved workflows" className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        The server runs one approved rule. Pausing it stops new actions once the worker checks the saved workflow.
+        Each approved workflow runs independently. Pausing one leaves the others active. Actions already sent can finish.
       </p>
       {toggle.isError && <p role="alert">Couldn’t confirm the change. Check the current status before trying again.</p>}
       <ul className="divide-y rounded-lg border bg-card">

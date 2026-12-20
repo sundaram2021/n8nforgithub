@@ -8,6 +8,11 @@ import type { WorkflowSchema } from './types';
 
 type RunOwner = Pick<WorkflowSchema, 'id' | 'user_id' | 'name' | 'repo_name'>;
 
+interface RunHistory {
+  runs: Run[];
+  approval?: { labels: string[]; ai: boolean };
+}
+
 interface Run {
   id: string;
   event: 'issues' | 'pull_request';
@@ -41,9 +46,12 @@ function RunList({ workflow }: { workflow: RunOwner }) {
   const { data, isPending, isFetching, isError, refetch } = useQuery({
     queryKey: ['workflow-runs', workflow.user_id, workflow.id],
     queryFn: async ({ signal }) => {
-      const { runs } = await (await request(workflow, undefined, signal)).json();
+      const { runs, approval } = await (await request(workflow, undefined, signal)).json();
       if (!Array.isArray(runs)) throw new Error('Missing runs');
-      return runs as Run[];
+      if (approval && (!Array.isArray(approval.labels) ||
+          !approval.labels.every((name: unknown) => typeof name === 'string') || typeof approval.ai !== 'boolean'))
+        throw new Error('Invalid approval');
+      return { runs, approval } as RunHistory;
     },
     retry: false,
     gcTime: 0,
@@ -68,9 +76,24 @@ function RunList({ workflow }: { workflow: RunOwner }) {
       {isPending && <p role="status">Loading runs…</p>}
       {isError && <p role="alert">Couldn’t refresh runs. Check your sign-in and backend connection.</p>}
       {retry.isError && <p role="alert">Retry could not be confirmed. Refresh to check the latest status.</p>}
-      {data?.length === 0 && <p className="text-sm">No runs yet. Enable a server rule and open a matching issue or pull request.</p>}
+      {!isError && data?.approval && (
+        <section className="mb-4 space-y-2 rounded-lg border p-3 text-sm" aria-label="Server approval">
+          <h3 className="font-medium">Approved labels</h3>
+          <ul className="flex flex-wrap gap-1.5">
+            {data.approval.labels.map(name => (
+              <li key={name} className="rounded-md bg-muted px-2 py-1 text-xs break-all">{name}</li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground">
+            {data.approval.ai ? 'AI matching permitted for approved actors' : 'AI matching disabled'}
+          </p>
+        </section>
+      )}
+      {!isError && data?.runs.length === 0 && <p className="text-sm">{data.approval
+        ? 'No runs yet. Open a matching issue or pull request to start.'
+        : 'No runs yet. Check that the server has approved this workflow.'}</p>}
       <ol className="divide-y">
-        {data?.map(run => (
+        {data?.runs.map(run => (
           <li key={run.id} className="space-y-2 py-4 text-sm">
             <div className="flex items-center justify-between gap-2">
               <strong>{run.event === 'issues' ? 'Issue' : 'Pull request'} #{run.number}</strong>
@@ -89,7 +112,7 @@ function RunList({ workflow }: { workflow: RunOwner }) {
             {run.status === 'failed' && run.canRetry && (
               confirmId === run.id ? (
                 <div className="space-y-2">
-                  <p>This can apply a label on GitHub. Only one manual retry is available.</p>
+                  <p>This can apply the approved labels on GitHub. Only one manual retry is available.</p>
                   <Button size="sm" disabled={retry.isPending} onClick={() => retry.mutate(run.id)}>Confirm retry</Button>
                   <Button size="sm" disabled={retry.isPending} variant="ghost" onClick={() => setConfirmId(undefined)}>Cancel</Button>
                 </div>

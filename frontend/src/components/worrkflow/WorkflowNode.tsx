@@ -24,6 +24,8 @@ const nodeColors = {
 
 const WorkflowNode = memo(({ id, data, selected, targetPosition, sourcePosition }: NodeProps<NodeData>) => {
     const isFilter = data.type === 'agent' || data.type === 'condition';
+    const triageTrigger = data.type === 'trigger' &&
+        (data.templateId === 'issues-trigger' || data.templateId === 'pull_request-trigger');
     const Icon = nodeIcons[data.type] || Settings;
 
     return (
@@ -60,7 +62,7 @@ const WorkflowNode = memo(({ id, data, selected, targetPosition, sourcePosition 
                 </div>
             </div>
 
-            {isFilter && <TriageFields id={id} data={data} />}
+            {(isFilter || triageTrigger) && <TriageFields id={id} data={data} />}
             <Handle
                 type="source"
                 position={sourcePosition ?? Position.Bottom}

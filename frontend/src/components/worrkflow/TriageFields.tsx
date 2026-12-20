@@ -8,6 +8,8 @@ export default function TriageFields({ id, data }: { id: string; data: NodeData 
   const { setNodes } = useReactFlow<NodeData>();
   const editable = useStore(state => state.nodesDraggable);
   const pr = useStore(state => [...state.nodeInternals.values()].some(n => n.data.templateId === 'pull_request-trigger'));
+  const hasFilters = useStore(state => [...state.nodeInternals.values()].some(n => n.data.type === 'condition'));
+  if (data.type === 'trigger' && !hasFilters) return null;
   const config = data.config ?? {};
   const update = (key: string, value: string) => setNodes(nodes => nodes.map(node => node.id === id
     ? { ...node, data: { ...node.data, config: { ...node.data.config, [key]: value } } }
@@ -16,7 +18,13 @@ export default function TriageFields({ id, data }: { id: string; data: NodeData 
   return (
     <fieldset disabled={!editable} className="nodrag nopan nowheel mt-3 grid gap-2 text-xs"
       onKeyDown={event => event.stopPropagation()}>
-      {data.type === 'agent' ? (
+      {data.type === 'trigger' ? (
+        <select className={control} aria-label="Match conditions" value={String(config.matchMode ?? 'all')}
+          onChange={e => update('matchMode', e.target.value)}>
+          <option value="all">All conditions</option>
+          <option value="any">Any condition</option>
+        </select>
+      ) : data.type === 'agent' ? (
         <>
           <label>
             Approved instruction
@@ -24,7 +32,7 @@ export default function TriageFields({ id, data }: { id: string; data: NodeData 
               placeholder="Does this report describe a reproducible bug?"
               onChange={e => update('instruction', e.target.value)} />
           </label>
-          <p className="text-muted-foreground">When enabled on the server, this sends the title and up to 4,000 body characters to OpenAI. Only a match continues.</p>
+          <p className="text-muted-foreground">If enabled, the server sends the title and up to 4,000 body characters to its configured AI provider. A match is required.</p>
         </>
       ) : (
         <>

@@ -6,6 +6,8 @@ import { TriggerSection } from './TriggerSection';
 import { ActionsAndConditionsSection } from './ActionsAndConditionsSection';
 import { ArrowLeft } from 'lucide-react';
 
+import type { TriageTemplate } from './triage';
+
 interface NodeTemplate {
   id: string;
   label: string;
@@ -19,7 +21,7 @@ interface NodeTemplate {
 interface NodePaletteProps {
   onDragStart: (event: React.DragEvent, nodeTemplate: NodeTemplate) => void;
   nodes: Node<NodeData>[];
-  onTemplate: (kind: 'issues' | 'pull_request' | 'ai') => void;
+  onTemplate: (kind: TriageTemplate) => void;
 }
 
 export default function NodePalette({ onDragStart, nodes, onTemplate }: NodePaletteProps) {
@@ -60,6 +62,7 @@ export default function NodePalette({ onDragStart, nodes, onTemplate }: NodePale
         <section className="mb-5 grid gap-2 border-b pb-4" aria-label="Triage templates">
           <h3 className="text-sm font-medium">Start with a template</h3>
           <Button variant="outline" size="sm" onClick={() => onTemplate('issues')}>Bug reports</Button>
+          <Button variant="outline" size="sm" onClick={() => onTemplate('any')}>Bug or regression</Button>
           <Button variant="outline" size="sm" onClick={() => onTemplate('pull_request')}>PRs targeting main</Button>
           <Button variant="outline" size="sm" onClick={() => onTemplate('ai')}>AI issue triage</Button>
           <p className="text-xs text-muted-foreground">Drafts only. Automatic labeling requires server approval.</p>

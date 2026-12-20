@@ -9,18 +9,31 @@ function elements(kind) {
 }
 
 test('all editor templates compile under the approved server policy', () => {
-  for (const kind of ['issues', 'pull_request', 'ai']) {
+  for (const kind of ['issues', 'pull_request', 'ai', 'any']) {
     const graph = elements(kind);
     assert.equal(checkTriage(graph), undefined);
     const event = kind === 'pull_request' ? kind : 'issues';
     const config = { id: 'w', repo: 'owner/test', instruction: 'Does the report contain reproducible steps?' };
-    const steps = compile({
+    const plan = compile({
       id: 'w', user_id: 'u', trigger_event: event, repo_name: config.repo,
       is_notification_stopped: false, is_editing: false, elements: graph.reverse(),
     }, { event, userId: 'u', input: { private: false } }, config);
-    assert.deepEqual(steps.map(n => n.data.type),
+    assert.equal(plan.mode, kind === 'any' ? 'any' : 'all');
+    assert.deepEqual(plan.steps.map(n => n.data.type),
+      kind === 'any' ? ['condition', 'condition', 'action'] :
       kind === 'ai' ? ['condition', 'agent', 'action'] : ['condition', 'action']);
   }
+});
+
+test('the any template matches either term and rejects invalid combinations', () => {
+  const graph = elements('any');
+  assert.deepEqual(graph.slice(1, 3).map(n => n.data.config.value), ['bug', 'regression']);
+  graph[0].data.config.matchMode = 'first';
+  assert.ok(checkTriage(graph));
+  graph[0].data.config.matchMode = 'all';
+  assert.equal(checkTriage(graph), undefined);
+  graph[1].data.config.operator = 'unknown';
+  assert.ok(checkTriage(graph));
 });
 
 test('missing links, cycles and incompatible actions block a triage save', () => {

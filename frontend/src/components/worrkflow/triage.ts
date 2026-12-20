@@ -26,6 +26,8 @@ export function checkTriage(elements: WorkflowElement[]): string | undefined {
   if (triggers.length !== 1 || (!pr && trigger !== 'issues-trigger')) {
     return 'Choose one Issues or Pull Request trigger for triage.';
   }
+  const mode = triggers[0].data.config?.matchMode ?? 'all';
+  if (mode !== 'all' && mode !== 'any') return 'Choose all or any conditions on the trigger.';
   const chainError = 'Connect the trigger, filters, optional AI match and label in one chain.';
   if (edges.length !== nodes.length - 1) return chainError;
   let node = triggers[0];
@@ -43,6 +45,9 @@ export function checkTriage(elements: WorkflowElement[]): string | undefined {
       if (agent || ++conditions > 8) return 'Use up to eight conditions before the AI match.';
       if (typeof config?.value !== 'string' || !config.value.trim() || config.value.length > 200)
         return 'Enter a value of 1–200 characters for each condition.';
+      if (typeof config.field !== 'string' || !Object.prototype.hasOwnProperty.call(fields, config.field) ||
+          typeof config.operator !== 'string' || !Object.prototype.hasOwnProperty.call(operators, config.operator))
+        return 'Choose a valid field and comparison for each condition.';
       if (!pr && ['base', 'draft'].includes(String(config.field)))
         return 'Base branch and draft filters require a Pull Request trigger.';
     } else if (type === 'agent') {
@@ -60,7 +65,9 @@ export function checkTriage(elements: WorkflowElement[]): string | undefined {
 
 // Templates are local drafts. The operator still has to approve a saved
 // workflow ID and, for AI, the exact instruction on the server.
-export function triageTemplate(kind: 'issues' | 'pull_request' | 'ai') {
+export type TriageTemplate = 'issues' | 'pull_request' | 'ai' | 'any';
+
+export function triageTemplate(kind: TriageTemplate) {
   const pr = kind === 'pull_request';
   const steps: NodeData[] = [
     { type: 'trigger', label: pr ? 'Pull Request' : 'Issues', templateId: pr ? 'pull_request-trigger' : 'issues-trigger' },
@@ -68,6 +75,12 @@ export function triageTemplate(kind: 'issues' | 'pull_request' | 'ai') {
       ? { field: 'base', operator: 'equals', value: 'main' }
       : { field: 'title', operator: 'starts_with', value: '[bug]' } },
   ];
+  if (kind === 'any') {
+    steps[0].config = { matchMode: 'any' };
+    steps[1].config = { field: 'title', operator: 'contains', value: 'bug' };
+    steps.push({ type: 'condition', label: 'Condition', templateId: 'condition',
+      config: { field: 'title', operator: 'contains', value: 'regression' } });
+  }
   if (kind === 'ai') steps.push({
     type: 'agent', label: 'AI match', templateId: 'ai-match',
     config: { instruction: 'Does the report contain reproducible steps?' },
@@ -75,7 +88,7 @@ export function triageTemplate(kind: 'issues' | 'pull_request' | 'ai') {
   steps.push({ type: 'action', label: pr ? 'Add PR Label' : 'Add Label',
     templateId: pr ? 'add-pr-label' : 'add-issue-label' });
   const nodes = steps.map((data, i) => ({
-    id: 'triage-' + i, type: 'workflowNode', data, position: { x: data.type === 'trigger' || data.type === 'action' ? 114 : 80, y: [12, 138, 439, 740][i] },
+    id: 'triage-' + i, type: 'workflowNode', data, position: { x: data.type === 'trigger' || data.type === 'action' ? 114 : 80, y: [12, 198, 499, 800][i] },
   }));
   const edges = nodes.slice(1).map((node, i) => ({
     id: 'edge-' + i, source: nodes[i].id, target: node.id, type: 'smoothstep',

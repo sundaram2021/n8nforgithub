@@ -1,6 +1,6 @@
 # n8n for GitHub
 
-Build a visual workflow for a GitHub repository, inspect incoming events and run actions from the editor. The server can triage newly opened issues and pull requests while the browser is closed.
+Build a visual workflow for a GitHub repository, inspect incoming events and run actions from the editor. When a new issue or pull request arrives, the server can run several saved workflows, check their conditions and apply the approved labels while the editor is closed.
 
 [Watch the original demo](https://www.loom.com/share/7acc117d8e17463aa852456caaf89ece) · [Editor setup](frontend/README.md) · [Webhook and automation setup](backend/README.md)
 
@@ -10,9 +10,9 @@ Build a visual workflow for a GitHub repository, inspect incoming events and run
 | --- | --- | --- |
 | Live preview | Signed GitHub events appear in the editor for the selected repository and trigger. | **Start Preview** and **Stop Preview** |
 | Manual actions | A button in an action card sends a real request to GitHub, such as adding a label or leaving a comment. | **Run on GitHub** |
-| Automatic triage | A durable worker checks conditions, optionally asks an AI classifier, and adds an approved label. | Server configuration. Disabled by default. |
+| Automatic triage | Workers check conditions, optionally call a classifier and apply up to 20 approved labels per workflow. | Server configuration. Disabled by default. |
 
-Use **Pause** and **Resume** on the dashboard to control the saved rule. Closing the editor or stopping the preview leaves server automation active. Remove `ISSUE_LABEL_WORKFLOW_ID` and restart the backend to disable it.
+Use **Pause** and **Resume** on the dashboard to control each workflow independently. Closing the editor or stopping the preview leaves server automation active. Clear both `WORKFLOW_RULES` and `ISSUE_LABEL_WORKFLOW_ID` and restart all workers to disable automatic actions.
 
 ## Test locally without credentials
 
@@ -23,7 +23,7 @@ Use Node.js 24.24 or newer and npm. From the repository root, install each packa
 (cd frontend && npm ci && node --test test/*.mjs && npm run build)
 ```
 
-The [backend tests](backend/test) use actual local HTTP and Socket.IO connections, signed fixtures, temporary SQLite files and mocked provider responses. They cover restart recovery, duplicate deliveries, filter and AI decisions, permissions and retry behavior. No test modifies a GitHub repository.
+The [backend tests](backend/test) use actual local HTTP and Socket.IO connections, signed fixtures, temporary SQLite files and mocked provider responses. They cover concurrent workers, recovery after a crash, duplicate deliveries, label approvals, owner permissions and AI decisions. The editor tests compile the starter templates with the backend validator. No test modifies a GitHub repository.
 
 ## Connect a test repository
 
@@ -41,18 +41,27 @@ cd backend && npm start
 cd frontend && npm run dev
 ```
 
-## Example workflow
+## Try two workflows on one repository
 
-Pick **AI issue triage** on an empty canvas or connect **Issues → Condition → AI match → Add Label**. Set the condition to **Title starts with [bug]** and the AI criterion to **Does the report contain reproducible steps?** Save the workflow. The server operator must approve its ID, target repository, label, allowed AI actors and exact AI criterion.
+1. Choose **Bug or regression** on an empty canvas. The Issues trigger uses **Any condition**. A title containing either word passes. Save this workflow and approve the `triage` label on the server.
+2. Create a second workflow from **Bug reports**. Keep **Title starts with [bug]**, save it and approve the labels `bug` and `backend`.
+3. Add both saved IDs to [`WORKFLOW_RULES`](backend/README.md#approve-multiple-workflows) with their repository, owner and token references. Create the three labels in the test repository before starting the backend.
 
-The server verifies and stores the signed delivery before acknowledging it. The worker checks all conditions before making an optional model call. A positive match allows the configured label. A skipped filter or invalid AI response cannot approve a write. To run without an AI provider, remove the AI node and leave its server settings empty.
+| New issue title | Labels added |
+| --- | --- |
+| `[bug] Export fails` | `triage`, `bug`, `backend` |
+| `Regression in the editor` | `triage` |
+| `Question about themes` | None |
 
-Open **Runs** from the dashboard or editor to check recent deliveries, see why a rule skipped an item and retry eligible failures. The server deduplicates deliveries and retries transient errors with backoff. See [the backend guide](backend/README.md#delivery-history-and-retries) for recovery and retention details.
+Open **Runs** from the dashboard or editor to see the approved labels, AI permission, the latest attempts and reasons for skipped items. A signed delivery is saved for every eligible workflow together. Each workflow has its own [retry history](backend/README.md#delivery-history-and-retries). Retrying one leaves the others alone.
+
+### Optional AI check
+
+Choose **AI issue triage** to require a match after the filters pass. The operator must approve the instruction and allowed actors. Use [a local model or compatible provider](backend/README.md#local-or-custom-inference) or [OpenAI](backend/README.md#opt-in-to-openai). The model receives the approved instruction, title and up to 4,000 body characters. Set `AI_MATCH_BODY_LIMIT=0` to send only the title with the instruction. Private and internal repositories require a separate opt-in. The model cannot select labels. A missing or invalid decision blocks the write.
 
 ## Deployment notes
 
-Update both services together. Webhook registration, live preview and run history require a Supabase session. The editor no longer stores the OAuth provider token in a database table. Existing records are untouched.
-
-Run one backend process with a persistent local SQLite volume. The current automation scope is one approved, linear issue or PR labeling workflow per server. Other actions remain manual. Keep API keys, server credentials and webhook secrets out of browser settings. The current editor handles a personal access token in the browser, so use a trusted deployment with a scoped token.
-
-AI matching is opt-in. When explicitly enabled, the server sends the approved instruction, title and up to 4,000 body characters to OpenAI. Private and internal repository content requires a separate opt-in. Review [the data controls](backend/README.md#opt-in-to-openai) before enabling a model.
+- Deploy the editor and backend together. Stop the previous backend before upgrading. The first startup migrates the existing SQLite queue. Keep the file on persistent local storage.
+- Start with one HTTP process and `WORKFLOW_CONCURRENCY=2`. Workers on the same host can share the database. Live preview uses process-local Socket.IO connections. Read [worker recovery and storage](backend/README.md#workers-and-storage) before adding processes.
+- Approve up to 100 workflows. The worker supports linear issue and pull request labeling. Other actions remain manual. Existing single-workflow settings still work.
+- Webhook registration, preview and history require a Supabase session. Keep API keys, server credentials and webhook secrets out of browser settings. The editor handles a personal access token in the browser, so use a trusted deployment with a scoped token.

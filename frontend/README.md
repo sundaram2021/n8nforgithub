@@ -33,19 +33,22 @@ The server rule uses a separate backend credential and an approved graph. See th
 
 ## Build a triage workflow
 
-On an empty canvas, choose a template. You can change any field before saving. Templates are drafts. A server operator must separately approve the workflow and label.
+On an empty canvas, choose a template. You can change any field before saving. Templates are drafts. A server operator must separately approve each workflow and its labels.
 
 | Template | Condition | Final action |
 | --- | --- | --- |
 | **Bug reports** | Issue title starts with `[bug]` | Add Label |
+| **Bug or regression** | Issue title contains either `bug` or `regression` | Add Label |
 | **PRs targeting main** | Base branch equals `main` | Add PR Label |
 | **AI issue triage** | Issue title starts with `[bug]` and the report passes the AI check | Add Label |
 
-For a custom rule, drag the trigger onto the canvas, then select **View Issues Actions** or **View Pull Request Actions**. Connect up to eight **Condition** nodes in sequence, optionally add **AI match**, and connect the matching label action. Conditions ignore case. The AI instruction must match the [server setting](../backend/README.md#opt-in-to-openai) exactly. Keep credentials out of node text. Only approved actors can trigger model calls.
+For a custom rule, drag the trigger onto the canvas, then select **View Issues Actions** or **View Pull Request Actions**. Connect up to eight **Condition** nodes in sequence, optionally add **AI match**, and connect the matching label action. Conditions ignore case. On the trigger, choose **All conditions** to require every filter or **Any condition** to accept one or more. An AI match is always required when its node is present.
+
+The backend can use [a local classifier](../backend/README.md#local-or-custom-inference) or a remote provider. The AI instruction must match the [server setting](../backend/README.md#opt-in-to-openai) exactly. Keep credentials out of node text. Only approved actors can trigger model calls.
 
 ## Review a delivery
 
-Open **Runs** from the dashboard or the saved workflow. The list refreshes every five seconds while open and shows attempts, the latest result and scheduled retries. The server can hold up to 50 recent runs in this view. For an eligible failed delivery, select **Retry** and then **Confirm retry**. This may apply a label on GitHub.
+Open **Runs** from the dashboard or the saved workflow. For an approved workflow, the panel lists the server-approved labels and AI permission. It refreshes every five seconds while open and shows the latest 50 runs with their attempts, outcomes and scheduled retries. For an eligible failed delivery, select **Retry** and then **Confirm retry**. This can apply the approved labels on GitHub. Other workflows keep their own history and retry state.
 
 Choose **Pause** on the dashboard to stop the worker from starting new actions for this workflow. Already submitted requests can finish. Saving edits preserves the pause. **Resume** allows the server to process eligible deliveries again. Paused deliveries that were already skipped stay skipped.
 

@@ -3,7 +3,7 @@ import http from 'node:http';
 import cors from 'cors';
 import { initSocket } from './socket.js';
 import { createWebhookHandler } from './webhook.js';
-import { labelConfig } from './workflow.js';
+import { workflowRules } from './config.js';
 import { createQueue } from './queue.js';
 import { createExecutor, notifyResult } from './execute.js';
 
@@ -12,12 +12,14 @@ export function createBackend({ env, registerWebhook, resolveUser, loadWorkflow,
   const server = http.createServer(app);
   const io = initSocket(server, resolveUser);
   const room = userId => io.to(userId);
-  const config = labelConfig(env);
-  const queue = config && createQueue({
-    path: env.WORKFLOW_DB_PATH || './data/workflows.sqlite', config, now,
-    execute: createExecutor({ config, room, loadWorkflow, request }),
-    notify: notifyResult(room, config),
-  });
+  const rules = workflowRules(env);
+  const approved = new Map(rules.map(rule => [rule.id, rule]));
+  const queue = rules.length ? createQueue({
+    path: env.WORKFLOW_DB_PATH || './data/workflows.sqlite', rules, now,
+    concurrency: Number(env.WORKFLOW_CONCURRENCY || 2),
+    execute: createExecutor({ room, loadWorkflow, request }),
+    notify: notifyResult(room),
+  }) : null;
 
   app.use(cors({ origin: '*' }));
   async function signIn(req, res, next) {
@@ -51,18 +53,19 @@ export function createBackend({ env, registerWebhook, resolveUser, loadWorkflow,
 
   app.post('/webhooks/:userId',
     express.raw({ type: 'application/json', inflate: false, limit: '1mb' }),
-    createWebhookHandler({ secret: env.WEBHOOK_SECRET, config, room, queue }),
+    createWebhookHandler({ secret: env.WEBHOOK_SECRET, rules, room, queue }),
   );
 
   const runPath = '/workflows/:id/runs';
   app.use(runPath, signIn, async (req, res, next) => {
     res.set('Cache-Control', 'no-store');
-    if (!config || req.params.id !== config.id || (config.ownerId && req.userId !== config.ownerId)) {
+    const config = approved.get(req.params.id);
+    if (!config || (config.ownerId && req.userId !== config.ownerId)) {
       return req.method === 'GET' ? res.json({ runs: [] }) : res.sendStatus(404);
     }
     try {
       const workflow = await loadWorkflow(config.id, AbortSignal.timeout(5000));
-      if (workflow?.user_id !== req.userId || workflow.repo_name !== config.repo) {
+      if (workflow?.id !== config.id || workflow.user_id !== req.userId || workflow.repo_name !== config.repo) {
         return res.sendStatus(404);
       }
     } catch {
@@ -71,7 +74,12 @@ export function createBackend({ env, registerWebhook, resolveUser, loadWorkflow,
     next();
   });
   app.get(runPath, (req, res) => {
-    res.json({ runs: queue.history(req.userId, req.params.id) });
+    // Project only the owner-visible policy. The rule also contains tokens.
+    const rule = approved.get(req.params.id);
+    res.json({
+      runs: queue.history(req.userId, req.params.id),
+      approval: { labels: rule.labels, ai: Boolean(rule.instruction) },
+    });
   });
   app.post(runPath + '/:runId/retry', (req, res) => {
     const accepted = queue.retry(req.userId, req.params.id, req.params.runId);

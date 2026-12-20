@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { createWebhookHandler } from '../src/webhook.js';
-import { labelConfig, matches } from '../src/workflow.js';
+import { labelConfig, workflowRules } from '../src/config.js';
+import { matches } from '../src/workflow.js';
 import { createExecutor, notifyResult } from '../src/execute.js';
 import { createQueue } from '../src/queue.js';
 
@@ -254,4 +255,53 @@ test('a negative, refused, truncated or malformed AI reply never writes to GitHu
     assert.equal(result.requests.length, 1);
     assert.ok(['failed', 'skipped'].includes(result.run.status));
   }
+});
+
+test('trigger any and all modes combine all filters before a label', async () => {
+  const other = { id: 'another', data: { ...filter.data, config: { ...filter.data.config, value: 'Documentation' } } };
+  for (const [matchMode, status] of [['all','skipped'], ['any','completed'], ['unsupported','skipped']]) {
+    const first = { ...trigger, data: { ...trigger.data, config: { matchMode } } };
+    const workflow = { ...saved, elements: path(first, other, filter, action) };
+    const result = await deliver({ workflow });
+    assert.equal(result.run.status, status);
+    assert.equal(result.requests.length, status === 'completed' ? 1 : 0);
+  }
+});
+
+test('multi-rule policy rejects ambiguous targets, unknown options and wrong token references', () => {
+  const rule = { id: 'abc', ownerId: 'owner', repo: 'sample/project', repoId: 37,
+    tokenEnv: 'LABEL_TOKEN', labels: ['triage'], actors: [1] };
+  const settings = { WEBHOOK_SECRET: 'test', LABEL_TOKEN: 'test-token' };
+  const read = rows => workflowRules({ ...settings, WORKFLOW_RULES: JSON.stringify(rows) });
+  assert.equal(read([rule]).length, 1);
+  assert.throws(() => read([rule, rule]));
+  assert.throws(() => workflowRules({ ...env, WORKFLOW_RULES: '[]' }));
+  for (const patch of [{ ownerId: '' }, { wrong: 'field' }, { tokenEnv: 'MISSING' },
+    { labels: ['one','ONE'] }, { labels: [] }, { repo: 'unsafe/..' }, { actors: ['5'] }, { ai: true }]) {
+    assert.throws(() => read([{ ...rule, ...patch }]));
+  }
+});
+
+test('provider selection rejects unapproved protocols, leaked keys and invalid response modes', async () => {
+  for (const AI_MATCH_BASE_URL of ['http://example.test/v1', 'https://user:key@example.test/v1',
+    'https://example.test?key=not-allowed', 'ftp://127.0.0.1', 'https://third-party.test/v1']) {
+    assert.throws(() => labelConfig({ ...withAI, AI_MATCH_BASE_URL }));
+  }
+  assert.throws(() => labelConfig({ ...withAI, AI_MATCH_FORMAT: 'tool' }));
+  assert.throws(() => labelConfig({ ...withAI, AI_MATCH_TIMEOUT_MS: '600000' }));
+  const rule = labelConfig({ ...withAI, AI_MATCH_BASE_URL: 'https://third-party.test/v1/',
+    AI_MATCH_API_KEY: 'custom-key', AI_MATCH_FORMAT: 'json_object' });
+  const result = await deliver({ workflow: aiWorkflow, rule, reply: async () => aiResult('{"match":false}') });
+  const [call] = result.requests;
+  assert.equal(call.url, 'https://third-party.test/v1/chat/completions');
+  assert.equal(call.options.headers.Authorization, 'Bearer custom-key');
+  assert.deepEqual(JSON.parse(call.options.body).response_format, { type: 'json_object' });
+  assert.equal(result.run.status, 'skipped');
+});
+
+test('GitHub must confirm every approved label', async () => {
+  const rule = { ...config, labels: [config.label, 'second'] };
+  const result = await deliver({ rule });
+  assert.equal(result.run.status, 'failed');
+  assert.deepEqual(JSON.parse(result.requests[0].options.body), { labels: rule.labels });
 });

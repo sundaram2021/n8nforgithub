@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { digest, eventInput } from './workflow.js';
+import { digest } from './config.js';
+import { eventInput } from './workflow.js';
 
 function validSignature(body, signature, secret) {
   if (!secret || !Buffer.isBuffer(body) || typeof signature !== 'string' ||
@@ -8,7 +9,7 @@ function validSignature(body, signature, secret) {
   return timingSafeEqual(expected, Buffer.from(signature.slice(7), 'hex'));
 }
 
-export function createWebhookHandler({ secret, config, room, queue }) {
+export function createWebhookHandler({ secret, config, rules = config ? [config] : [], room, queue }) {
   return (req, res) => {
     if (!validSignature(req.body, req.headers['x-hub-signature-256'], secret)) {
       return res.status(401).send('Invalid signature');
@@ -24,15 +25,19 @@ export function createWebhookHandler({ secret, config, room, queue }) {
     }
     const event = req.headers['x-github-event'];
     const userId = req.params.userId;
-    const input = eventInput(event, payload, userId, config);
+    const matches = [];
+    for (const rule of rules) {
+      const input = eventInput(event, payload, userId, rule);
+      if (input) matches.push({ workflowId: rule.id, input });
+    }
     const delivery = req.headers['x-github-delivery'];
-    if (input) {
+    if (matches.length) {
       if (typeof delivery !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(delivery)) {
         return res.status(400).send('Invalid delivery ID');
       }
       let accepted;
       try {
-        accepted = queue.enqueue({ delivery, event, userId, input, digest: digest(req.body) });
+        accepted = queue.enqueue({ delivery, event, userId, matches, digest: digest(req.body) });
       } catch {
         return res.status(503).send('Cannot persist delivery');
       }
@@ -41,6 +46,6 @@ export function createWebhookHandler({ secret, config, room, queue }) {
     room(userId).emit('github_event_received', {
       eventType: event, repository: payload.repository?.full_name, payload,
     });
-    return input ? res.status(202).send('Workflow queued') : res.status(200).send('Webhook received');
+    return matches.length ? res.status(202).send('Workflow queued') : res.status(200).send('Webhook received');
   };
 }
