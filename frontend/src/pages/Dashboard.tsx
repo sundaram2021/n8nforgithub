@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { SavedWorkflows } from "@/components/SavedWorkflows";
 import { Plus } from "lucide-react";
 import { Header } from "@/components/Header";
 import { useNavigate } from "react-router-dom";
@@ -98,23 +98,14 @@ const Dashboard = () => {
     <div className="min-h-screen bg-background dark">
       <Header />
 
-      <main className="container mx-auto px-4 py-8">
-        <div className="flex flex-col items-center justify-center min-h-[60vh]">
-          <Card className="w-full max-w-md bg-card text-card-foreground">
-            <CardContent className="pt-6 text-center">
-              <div className="mb-6">
-                <h1 className="text-2xl font-bold mb-4">Create Your Workflow</h1>
-                <p className="text-muted-foreground mb-6">
-                  You will only be able to create one workflow, please create it wisely.
-                </p>
-              </div>
-              <Button size="lg" onClick={() => setIsTokenDialogOpen(true)} className="w-full">
-                <Plus className="w-5 h-5 mr-2" />
-                Create Workflow
-              </Button>
-            </CardContent>
-          </Card>
+      <main className="mx-auto max-w-4xl space-y-6 px-4 py-10">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h1 className="text-2xl font-semibold">Workflows</h1>
+          <Button onClick={() => setIsTokenDialogOpen(true)} disabled={!user?.id}>
+            <Plus className="mr-2 h-4 w-4" /> Create Workflow
+          </Button>
         </div>
+        {user && <SavedWorkflows userId={user.id} />}
       </main>
 
       {/* GitHub Token Dialog */}
@@ -123,7 +114,7 @@ const Dashboard = () => {
           <DialogHeader>
             <DialogTitle className="text-lg sm:text-xl">GitHub Personal Access Token</DialogTitle>
             <DialogDescription className="text-xs sm:text-sm">
-              Please provide a GitHub Personal Access Token with admin privileges to create webhooks for this repository.
+              Use a token scoped to your test repository with permission to manage its webhooks.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={(e) => { e.preventDefault(); handleSaveToken(); }}>
@@ -131,8 +122,7 @@ const Dashboard = () => {
               <Alert>
                 <AlertDescription className="text-xs sm:text-sm">
                   <p className="mb-2">
-                    This token is used only to create webhooks and will be securely encrypted.
-                    You can create one at GitHub's token settings page.
+                    The editor uses this token for repository access, webhook registration and manual actions. It stores a browser-encrypted copy in Supabase. Use only a trusted deployment.
                   </p>
                   <a
                     href="https://github.com/settings/tokens/new"
@@ -158,7 +148,7 @@ const Dashboard = () => {
                   disabled={isSaving}
                 />
                 <p className="text-xs sm:text-sm text-muted-foreground">
-                  Required scopes: <code className="bg-muted px-1 rounded text-xs">admin:repo_hook</code>, <code className="bg-muted px-1 rounded text-xs">repo</code>
+                  Grant only the permissions required for your actions.
                 </p>
               </div>
 

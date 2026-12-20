@@ -21,9 +21,8 @@ export const useWorkflowCanvas = (
 ) => {
   const dispatch = useDispatch();
   const isUpdatingFromRedux = useRef(false);
-  const { nodeEvents } = useSocket();
+  const { nodeEvents, workflowEvents, errorEvents } = useSocket();
 
-  console.log("currentWorkflow", currentWorkflow)
 
   // Initialize nodes and edges from workflow data or Redux store
   const getInitialNodes = (): Node<NodeData>[] => {
@@ -90,6 +89,20 @@ export const useWorkflowCanvas = (
       }
     }
   }, [nodeEvents, currentWorkflow]);
+
+  // A skipped filter or failed provider has no node-completed event.
+  useEffect(() => {
+    const last = workflowEvents[0];
+    if (!last || last.workflowId !== currentWorkflow?.id) return;
+    if (last.event !== 'workflow_execution_started') setProcessingNodes(new Set());
+    if (last.event === 'workflow_execution_started') setCompletedNodes(new Set());
+  }, [workflowEvents, currentWorkflow?.id]);
+
+  useEffect(() => {
+    if (errorEvents[0] && errorEvents[0].workflowId === currentWorkflow?.id) {
+      setProcessingNodes(new Set());
+    }
+  }, [errorEvents, currentWorkflow?.id]);
 
   // Update Redux store with current nodes and edges
   const updateReduxStore = useCallback(

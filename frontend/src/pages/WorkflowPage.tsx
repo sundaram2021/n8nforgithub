@@ -1,23 +1,24 @@
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import WorkflowCanvas from "@/components/worrkflow/WorkflowCanvas";
 import WorkflowHeader from "@/components/worrkflow/WorkFlowHeader";
-import WorkflowLoader from "@/components/worrkflow/WorkflowLoader";
+import Loading from "@/components/Loading";
 import { useWorkflow } from "@/hooks/workflow/useWorkflow";
 
 export default function WorkflowPage() {
   const { owner, reponame, workflowId } = useParams<{ owner: string; reponame: string; workflowId?: string }>();
+  const [params] = useSearchParams();
   const {
+    loading,
     currentWorkflow,
     isWorkflowRunning,
     setIsWorkflowRunning
-  } = useWorkflow(owner, reponame, workflowId);
+  } = useWorkflow(owner, reponame, workflowId || params.get('id') || undefined);
+  if (loading) return <Loading />;
 
   const repositoryFullName = owner && reponame ? `${owner}/${reponame}` : "";
 
   return (
     <div className="flex flex-col h-screen">
-      {/* WorkflowLoader automatically loads workflow data based on URL params */}
-      <WorkflowLoader />
       <WorkflowHeader
         repositoryFullName={repositoryFullName}
         isWorkflowRunning={isWorkflowRunning}

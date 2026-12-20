@@ -22,14 +22,18 @@ const App = () => (
         <Toaster />
         <Sonner />
         <BrowserRouter>
-          <BreakingNewsTicker
-            url="https://sundaram2021.vercel.app"
-            text="The creator of this project is actively seeking job opportunities. If you’re hiring or can kindly refer me, I’d be truly grateful. — click here to view the portfolio and connect!"
-            speedMs={16000}  // tweak speed if needed
-            fixed={true}     // stays visible during scroll
-          />
           <Routes>
-            <Route path="/" element={<Index />} />
+            <Route path="/" element={
+              <>
+                <BreakingNewsTicker
+                  url="https://sundaram2021.vercel.app"
+                  text="The creator of this project is actively seeking job opportunities. If you’re hiring or can kindly refer me, I’d be truly grateful. — click here to view the portfolio and connect!"
+                  speedMs={16000}
+                  fixed={true}
+                />
+                <Index />
+              </>
+            } />
             <Route path="/login" element={<Login />} />
             <Route path="/dashboard/" element={<Dashboard />} />
             <Route path="/repositories" element={<RepositorySelect />} />

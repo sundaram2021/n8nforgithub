@@ -56,6 +56,8 @@ export const useSocket = () => {
     socket.on('github_event_received', handleGitHubEvent);
     socket.on('workflow_execution_started', handleWorkflowExecutionStarted);
     socket.on('workflow_execution_completed', handleWorkflowExecutionCompleted);
+    socket.on('workflow_execution_skipped', handleWorkflowExecutionCompleted);
+    socket.on('workflow_execution_retrying', handleWorkflowExecutionCompleted);
     socket.on('workflow_execution_failed', handleWorkflowExecutionFailed);
     socket.on('workflow_node_processing', handleWorkflowNodeProcessing);
     socket.on('workflow_node_processed', handleWorkflowNodeProcessed);
@@ -66,6 +68,8 @@ export const useSocket = () => {
       socket.off('github_event_received', handleGitHubEvent);
       socket.off('workflow_execution_started', handleWorkflowExecutionStarted);
       socket.off('workflow_execution_completed', handleWorkflowExecutionCompleted);
+    socket.off('workflow_execution_skipped', handleWorkflowExecutionCompleted);
+    socket.off('workflow_execution_retrying', handleWorkflowExecutionCompleted);
       socket.off('workflow_execution_failed', handleWorkflowExecutionFailed);
       socket.off('workflow_node_processing', handleWorkflowNodeProcessing);
       socket.off('workflow_node_processed', handleWorkflowNodeProcessed);

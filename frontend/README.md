@@ -4,7 +4,7 @@ The React editor uses React Flow for the graph, Supabase for sign-in and saved w
 
 ## Local setup
 
-Use Node.js 22 or newer. From this directory, run
+Use Node.js 24.24 or newer for the editor and its tests. From this directory, run
 
 ```sh
 npm ci
@@ -31,9 +31,28 @@ To generate a value for a new test project, run `node -p "require('node:crypto')
 
 The server rule uses a separate backend credential and an approved graph. See the [backend guide](../backend/README.md) to enable it.
 
+## Build a triage workflow
+
+On an empty canvas, choose a template. You can change any field before saving. Templates are drafts. A server operator must separately approve the workflow and label.
+
+| Template | Condition | Final action |
+| --- | --- | --- |
+| **Bug reports** | Issue title starts with `[bug]` | Add Label |
+| **PRs targeting main** | Base branch equals `main` | Add PR Label |
+| **AI issue triage** | Issue title starts with `[bug]` and the report passes the AI check | Add Label |
+
+For a custom rule, drag the trigger onto the canvas, then select **View Issues Actions** or **View Pull Request Actions**. Connect up to eight **Condition** nodes in sequence, optionally add **AI match**, and connect the matching label action. Conditions ignore case. The AI instruction must match the [server setting](../backend/README.md#opt-in-to-openai) exactly. Keep credentials out of node text. Only approved actors can trigger model calls.
+
+## Review a delivery
+
+Open **Runs** from the dashboard or the saved workflow. The list refreshes every five seconds while open and shows attempts, the latest result and scheduled retries. The server can hold up to 50 recent runs in this view. For an eligible failed delivery, select **Retry** and then **Confirm retry**. This may apply a label on GitHub.
+
+Choose **Pause** on the dashboard to stop the worker from starting new actions for this workflow. Already submitted requests can finish. Saving edits preserves the pause. **Resume** allows the server to process eligible deliveries again. Paused deliveries that were already skipped stay skipped.
+
 ## Check changes
 
 ```sh
+node --test test/*.mjs
 npx tsc -p tsconfig.app.json --noEmit
 npm run build
 ```

@@ -1,6 +1,6 @@
 # n8n for GitHub
 
-Build a visual workflow for a GitHub repository, inspect incoming events and run actions from the editor. The server can also label a newly opened issue while the browser is closed.
+Build a visual workflow for a GitHub repository, inspect incoming events and run actions from the editor. The server can triage newly opened issues and pull requests while the browser is closed.
 
 [Watch the original demo](https://www.loom.com/share/7acc117d8e17463aa852456caaf89ece) · [Editor setup](frontend/README.md) · [Webhook and automation setup](backend/README.md)
 
@@ -10,20 +10,20 @@ Build a visual workflow for a GitHub repository, inspect incoming events and run
 | --- | --- | --- |
 | Live preview | Signed GitHub events appear in the editor for the selected repository and trigger. | **Start Preview** and **Stop Preview** |
 | Manual actions | A button in an action card sends a real request to GitHub, such as adding a label or leaving a comment. | **Run on GitHub** |
-| Automatic issue labeling | The backend reads one approved, saved **Issues → Add Label** workflow and applies a configured label to a newly opened issue. | Backend configuration only. Disabled by default. |
+| Automatic triage | A durable worker checks conditions, optionally asks an AI classifier, and adds an approved label. | Server configuration. Disabled by default. |
 
-Closing the editor or stopping the preview does not disable the server rule. Remove `ISSUE_LABEL_WORKFLOW_ID` and restart the backend to disable it.
+Use **Pause** and **Resume** on the dashboard to control the saved rule. Closing the editor or stopping the preview leaves server automation active. Remove `ISSUE_LABEL_WORKFLOW_ID` and restart the backend to disable it.
 
 ## Test locally without credentials
 
-Use Node.js 22 or newer and npm. From the repository root, install each package separately.
+Use Node.js 24.24 or newer and npm. From the repository root, install each package separately.
 
 ```sh
 (cd backend && npm ci && npm test)
-(cd frontend && npm ci && npm run build)
+(cd frontend && npm ci && node --test test/*.mjs && npm run build)
 ```
 
-The [webhook tests](backend/test/webhook.test.js) use signed fixtures and mocked API responses. They cover successful labeling, ignored events, mismatched repositories, paused workflows, rejected requests and invalid signatures. No test modifies a repository.
+The [backend tests](backend/test) use actual local HTTP and Socket.IO connections, signed fixtures, temporary SQLite files and mocked provider responses. They cover restart recovery, duplicate deliveries, filter and AI decisions, permissions and retry behavior. No test modifies a GitHub repository.
 
 ## Connect a test repository
 
@@ -41,12 +41,18 @@ cd backend && npm start
 cd frontend && npm run dev
 ```
 
-## How an issue becomes a label
+## Example workflow
 
-GitHub sends the original request body to Express. The server verifies the signature, forwards the event to the signed-in user's Socket.IO room and checks the configured repository and issue action. It loads the saved graph from Supabase and calls GitHub only for a matching, enabled two-node workflow. It reports completion after GitHub returns the requested label.
+Pick **AI issue triage** on an empty canvas or connect **Issues → Condition → AI match → Add Label**. Set the condition to **Title starts with [bug]** and the AI criterion to **Does the report contain reproducible steps?** Save the workflow. The server operator must approve its ID, target repository, label, allowed AI actors and exact AI criterion.
+
+The server verifies and stores the signed delivery before acknowledging it. The worker checks all conditions before making an optional model call. A positive match allows the configured label. A skipped filter or invalid AI response cannot approve a write. To run without an AI provider, remove the AI node and leave its server settings empty.
+
+Open **Runs** from the dashboard or editor to check recent deliveries, see why a rule skipped an item and retry eligible failures. The server deduplicates deliveries and retries transient errors with backoff. See [the backend guide](backend/README.md#delivery-history-and-retries) for recovery and retention details.
 
 ## Deployment notes
 
-Update the frontend and backend together. Both webhook registration and live preview now require a Supabase session. The editor no longer stores the OAuth provider token in `github_tokens`. This change leaves existing records untouched.
+Update both services together. Webhook registration, live preview and run history require a Supabase session. The editor no longer stores the OAuth provider token in a database table. Existing records are untouched.
 
-Use a trusted test project. The current editor handles a personal access token in the browser. Browser configuration is visible to users. Keep the server key, automation token and webhook secret out of `VITE_*` variables. The next steps are server-side GitHub App credentials, durable deliveries and retry tracking. General background execution of arbitrary graphs is still unfinished.
+Run one backend process with a persistent local SQLite volume. The current automation scope is one approved, linear issue or PR labeling workflow per server. Other actions remain manual. Keep API keys, server credentials and webhook secrets out of browser settings. The current editor handles a personal access token in the browser, so use a trusted deployment with a scoped token.
+
+AI matching is opt-in. When explicitly enabled, the server sends the approved instruction, title and up to 4,000 body characters to OpenAI. Private and internal repository content requires a separate opt-in. Review [the data controls](backend/README.md#opt-in-to-openai) before enabling a model.

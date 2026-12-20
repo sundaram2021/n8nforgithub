@@ -28,6 +28,7 @@ export const WorkflowActions = ({
                     variant="outline"
                     size="sm"
                     className="flex items-center"
+                    aria-label="Save"
                     onClick={handleSave}
                     disabled={isSaving || isWorkflowRunning}
                 >

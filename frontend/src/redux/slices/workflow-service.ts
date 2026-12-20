@@ -43,8 +43,8 @@ export async function saveWorkflow({
             name,
             repo_name: repoName,
             elements: elements, // Supabase will automatically handle JSONB conversion
-            is_editing: false,
-            is_notification_stopped: false,
+            // Rely on database defaults for new rows. Saving edits must
+            // preserve a paused workflow's server-side state.
         };
 
         // Upsert to handle create or update
@@ -98,7 +98,7 @@ export async function getUserWorkflows(): Promise<WorkflowListItem[]> {
 
         const { data, error } = await supabase
             .from('workflows')
-            .select('id, name, repo_name, trigger_event, created_at, updated_at')
+            .select('id, name, repo_name, trigger_event, created_at, updated_at, is_notification_stopped')
             .eq('user_id', session.user.id)
             .order('name', { ascending: true });
 

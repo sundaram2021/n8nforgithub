@@ -1,27 +1,29 @@
 import { memo } from 'react';
 import { Handle, Position, NodeProps } from 'reactflow';
-import { GitBranch, GitPullRequest, GitCommit, Play, Zap, Settings, AlertCircle } from 'lucide-react';
+import { GitBranch, ListFilter, Bot, Play, Zap, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export interface NodeData {
-    label: string;
-    type: 'trigger' | 'action' | 'github' | 'custom';
-    description?: string;
-}
+import TriageFields from './TriageFields';
+import type { NodeData } from './types';
 
 const nodeIcons = {
     github: GitBranch,
     trigger: Play,
     action: Zap,
+    condition: ListFilter,
+    agent: Bot,
 };
 
 const nodeColors = {
+    condition: 'border-amber-500',
+    agent: 'border-sky-500',
     github: 'bg-node-github/20 border-node-github',
-    trigger: 'bg-node-trigger/20 border-node-trigger',
-    action: 'bg-node-action/20 border-node-action',
+    trigger: 'border-emerald-500/70',
+    action: 'border-violet-400/80',
 };
 
-const WorkflowNode = memo(({ data, selected }: NodeProps<NodeData>) => {
+const WorkflowNode = memo(({ id, data, selected, targetPosition, sourcePosition }: NodeProps<NodeData>) => {
+    const isFilter = data.type === 'agent' || data.type === 'condition';
     const Icon = nodeIcons[data.type] || Settings;
 
     return (
@@ -29,20 +31,23 @@ const WorkflowNode = memo(({ data, selected }: NodeProps<NodeData>) => {
             "relative min-w-[200px] rounded-lg border-2 bg-card p-4 shadow-lg transition-all duration-200",
             nodeColors[data.type],
             selected && "ring-2 ring-primary ring-offset-2 ring-offset-background",
-            "hover:shadow-xl hover:-translate-y-1"
+            isFilter ? "w-[268px]" : "max-w-[300px]",
+            "hover:shadow-xl"
         )}>
             <Handle
                 type="target"
-                position={Position.Top}
+                position={targetPosition ?? Position.Top}
                 className="!bg-border !w-3 !h-3 !border-2 !border-card-foreground"
             />
 
             <div className="flex items-center gap-3">
                 <div className={cn(
                     "flex items-center justify-center w-10 h-10 rounded-lg",
+                    data.type === 'condition' && 'bg-amber-500/15 text-amber-400',
+                    data.type === 'agent' && 'bg-sky-500/15 text-sky-400',
                     data.type === 'github' && "bg-node-github text-primary-foreground",
-                    data.type === 'trigger' && "bg-node-trigger text-success-foreground",
-                    data.type === 'action' && "bg-node-action text-primary-foreground",
+                    data.type === 'trigger' && "bg-emerald-500/15 text-emerald-400",
+                    data.type === 'action' && "bg-violet-500/15 text-violet-300",
                 )}>
                     <Icon className="w-5 h-5" />
                 </div>
@@ -55,9 +60,10 @@ const WorkflowNode = memo(({ data, selected }: NodeProps<NodeData>) => {
                 </div>
             </div>
 
+            {isFilter && <TriageFields id={id} data={data} />}
             <Handle
                 type="source"
-                position={Position.Bottom}
+                position={sourcePosition ?? Position.Bottom}
                 className="!bg-border !w-3 !h-3 !border-2 !border-card-foreground"
             />
         </div>

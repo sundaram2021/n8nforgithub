@@ -115,7 +115,15 @@ export const useRealTimePreview = (
             title: 'Workflow Execution Started',
             description: `Workflow "${latestEvent.workflowName}" has started`,
           });
+        } else if (latestEvent.event === 'workflow_execution_skipped' || latestEvent.event === 'workflow_execution_retrying') {
+          setProcessingNodes(new Set());
+          setActionResult(null);
+          toast({
+            title: latestEvent.event === 'workflow_execution_skipped' ? 'Run skipped' : 'Retry scheduled',
+            description: latestEvent.detail,
+          });
         } else if (latestEvent.event === 'workflow_execution_completed') {
+          setProcessingNodes(new Set());
           toast({
             title: 'Workflow Execution Completed',
             description: `Workflow "${latestEvent.workflowName}" has finished successfully`,

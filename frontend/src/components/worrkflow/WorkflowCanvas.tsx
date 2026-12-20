@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { ReactFlowProvider, ReactFlow, addEdge, ReactFlowInstance } from 'reactflow';
+import { ReactFlowProvider, ReactFlow, Position, ReactFlowInstance } from 'reactflow';
 import 'reactflow/dist/style.css';
 
+import { defaultConfig, triageTemplate } from './triage';
 import NodePalette from './NodePallete';
 import { nodeTypes } from './nodeTypes';
 import { initialNodes, initialEdges } from './initialElements';
@@ -24,7 +25,7 @@ interface WorkflowCanvasProps {
 interface NodeTemplate {
   id: string;
   label: string;
-  type: 'trigger' | 'action' | 'github' | 'custom';
+  type: NodeData['type'];
   description: string;
 }
 
@@ -97,10 +98,10 @@ export default function WorkflowCanvas({
     }
 
     if (reactFlowWrapper.current && reactFlowInstance) {
-      const reactFlowBounds = reactFlowWrapper.current.getBoundingClientRect();
+      // screenToFlowPosition already accounts for the canvas offset and zoom.
       const position = reactFlowInstance.screenToFlowPosition({
-        x: event.clientX - reactFlowBounds.left,
-        y: event.clientY - reactFlowBounds.top,
+        x: event.clientX,
+        y: event.clientY,
       });
 
       const newNode = {
@@ -111,7 +112,8 @@ export default function WorkflowCanvas({
           label: nodeTemplate.label,
           type: nodeTemplate.type,
           description: nodeTemplate.description,
-          templateId: nodeTemplate.id,  // Added to identify specific trigger/action type
+          templateId: nodeTemplate.id,
+          config: defaultConfig(nodeTemplate.type),
         },
       };
 
@@ -138,11 +140,23 @@ export default function WorkflowCanvas({
   };
 
   return (
-    <div className="flex h-full bg-background">
-      <NodePalette onDragStart={onDragStart} nodes={nodes} />
+    <div className="flex h-full flex-col bg-background md:flex-row">
+      <NodePalette onDragStart={onDragStart} nodes={nodes} onTemplate={kind => {
+        if (isWorkflowRunning || nodes.length || edges.length) return;
+        const draft = triageTemplate(kind);
+        const wide = (reactFlowWrapper.current?.clientWidth ?? 0) >= 760;
+        setNodes(wide ? draft.nodes.map((node, i) => ({
+          ...node,
+          position: { x: [0, 252, 572, 892][i], y: node.data.type === 'trigger' || node.data.type === 'action' ? 86 : 0 },
+          targetPosition: Position.Left,
+          sourcePosition: Position.Right,
+        })) : draft.nodes);
+        setEdges(draft.edges);
+        requestAnimationFrame(() => requestAnimationFrame(() => reactFlowInstance?.fitView({ padding: 0.12 })));
+      }} />
 
-      <div className="flex-1 flex overflow-y-auto" ref={reactFlowWrapper}>
-        <div className="flex-1">
+      <div className="min-h-0 min-w-0 flex-1 flex overflow-auto" ref={reactFlowWrapper}>
+        <div className="min-w-0 flex-1">
           <ReactFlowProvider>
             <ReactFlow
               nodes={nodes.map(node => {
@@ -174,7 +188,7 @@ export default function WorkflowCanvas({
               nodesConnectable={!isWorkflowRunning}
               elementsSelectable={!isWorkflowRunning}
               // Enable node deletion when workflow is not running
-              deleteKeyCode={['Delete', 'Backspace']}
+              deleteKeyCode={isWorkflowRunning ? null : ['Delete', 'Backspace']}
             >
               <Controls
                 className="!bg-card !border-border"

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { Node } from 'reactflow';
 import { NodeData } from './types';
 import { useNodePalette } from '@/hooks/workflow/useNodePalette';
@@ -9,7 +9,7 @@ import { ArrowLeft } from 'lucide-react';
 interface NodeTemplate {
   id: string;
   label: string;
-  type: 'trigger' | 'action' | 'github' | 'custom';
+  type: NodeData['type'];
   icon: React.ElementType;
   description: string;
   category: string;
@@ -19,9 +19,10 @@ interface NodeTemplate {
 interface NodePaletteProps {
   onDragStart: (event: React.DragEvent, nodeTemplate: NodeTemplate) => void;
   nodes: Node<NodeData>[];
+  onTemplate: (kind: 'issues' | 'pull_request' | 'ai') => void;
 }
 
-export default function NodePalette({ onDragStart, nodes }: NodePaletteProps) {
+export default function NodePalette({ onDragStart, nodes, onTemplate }: NodePaletteProps) {
   const {
     triggerTemplates,
     actionTemplates,
@@ -40,7 +41,7 @@ export default function NodePalette({ onDragStart, nodes }: NodePaletteProps) {
   // console.log("selectedTrigger", selectedTrigger)
 
   return (
-    <div className="w-80 bg-card border-r border-sidebar-border p-4 overflow-y-auto h-full">
+    <div className="w-full max-h-[26vh] bg-card border-r border-sidebar-border p-4 overflow-y-auto md:h-full md:max-h-none md:w-80">
       <div className="flex items-center gap-2 mb-4">
         {selectedTrigger && (
           <button
@@ -55,6 +56,15 @@ export default function NodePalette({ onDragStart, nodes }: NodePaletteProps) {
         </h2>
       </div>
 
+      {!selectedTrigger && nodes.length === 0 && (
+        <section className="mb-5 grid gap-2 border-b pb-4" aria-label="Triage templates">
+          <h3 className="text-sm font-medium">Start with a template</h3>
+          <Button variant="outline" size="sm" onClick={() => onTemplate('issues')}>Bug reports</Button>
+          <Button variant="outline" size="sm" onClick={() => onTemplate('pull_request')}>PRs targeting main</Button>
+          <Button variant="outline" size="sm" onClick={() => onTemplate('ai')}>AI issue triage</Button>
+          <p className="text-xs text-muted-foreground">Drafts only. Automatic labeling requires server approval.</p>
+        </section>
+      )}
       {!selectedTrigger ? (
         <TriggerSection
           triggerTemplates={triggerTemplates}

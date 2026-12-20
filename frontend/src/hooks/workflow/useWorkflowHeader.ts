@@ -4,7 +4,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { WorkflowSchema, WorkflowElement, WorkflowNode } from '@/components/worrkflow/types';
 import { saveWorkflow } from '@/redux/slices/workflow-service';
 import { setCurrentWorkflow, updateTriggerEvent } from '@/redux/slices/workflow-slice';
-import { toast } from 'sonner';
+import { checkTriage } from '@/components/worrkflow/triage';
 import { useToast } from '../use-toast';
 
 export const useWorkflowHeader = (
@@ -80,6 +80,11 @@ export const useWorkflowHeader = (
       return;
     }
 
+    const problem = checkTriage(elements);
+    if (problem) {
+      toast({ variant: 'destructive', title: 'Check your triage workflow', description: problem });
+      return;
+    }
     setIsSaving(true);
     try {
       const savedWorkflow = await saveWorkflow({
@@ -87,7 +92,7 @@ export const useWorkflowHeader = (
         repoName: repositoryFullName,
         triggerEvent: triggerEvent,
         elements: elements,
-        workflowId: currentWorkflow?.id, // Use existing ID if editing
+        workflowId: currentWorkflow?.id || undefined, // Use existing ID if editing
       });
 
       // Update Redux store with saved workflow

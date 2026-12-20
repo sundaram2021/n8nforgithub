@@ -31,6 +31,7 @@ export interface WorkflowExecutionEvent {
   workflowId: string;
   workflowName: string;
   event?: string;
+  detail?: string;
   repository?: string;
   timestamp: string;
 }

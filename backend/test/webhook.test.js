@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { createWebhookHandler, labelConfig } from '../src/webhook.js';
+import { createWebhookHandler } from '../src/webhook.js';
+import { labelConfig, matches } from '../src/workflow.js';
+import { createExecutor, notifyResult } from '../src/execute.js';
+import { createQueue } from '../src/queue.js';
 
 const env = {
   WEBHOOK_SECRET: 'test-secret',
@@ -13,7 +16,9 @@ const env = {
 };
 const config = labelConfig(env);
 const opened = {
-  action: 'opened', repository: { full_name: 'sample/project', id: 37 }, issue: { number: 12 },
+  action: 'opened', repository: { full_name: 'sample/project', id: 37, private: false },
+  sender: { id: 1, type: 'User' },
+  issue: { number: 12, user: { id: 1, login: 'octocat' }, title: 'Bug report', body: 'broken' },
 };
 const trigger = { id: 't', data: { type: 'trigger', templateId: 'issues-trigger' } };
 const action = { id: 'a', data: { type: 'action', templateId: 'add-issue-label' } };
@@ -32,8 +37,7 @@ async function deliver({
   reply = async () => Response.json([{ name: config.label }]),
 } = {}) {
   const events = [], requests = [], reads = [];
-  const handler = createWebhookHandler({
-    secret: env.WEBHOOK_SECRET,
+  const services = {
     config: rule,
     room: id => ({ emit: (type, data) => events.push({ id, type, data }) }),
     loadWorkflow: async (id, signal) => {
@@ -45,21 +49,30 @@ async function deliver({
       requests.push({ url, options });
       return reply();
     },
+  };
+  const queue = rule && createQueue({
+    path: ':memory:', config: rule, execute: createExecutor(services),
+    notify: notifyResult(services.room, rule),
   });
+  const handler = createWebhookHandler({ ...services, queue, secret: env.WEBHOOK_SECRET });
   const res = {
     status(code) { this.code = code; return this; },
     send(message) { this.message = message; },
   };
   await handler({
     params: { userId }, body,
-    headers: { 'x-hub-signature-256': signature, 'x-github-event': event },
+    headers: { 'x-hub-signature-256': signature, 'x-github-event': event, 'x-github-delivery': 'delivery-1' },
   }, res);
-  return { events, requests, reads, code: res.code, message: res.message };
+  await queue?.tick();
+  const run = queue?.history(userId, config.id)[0];
+  await queue?.close();
+  return { events, requests, reads, code: res.code, message: res.message, run };
 }
 
 test('signed raw JSON runs the saved graph and appends the confirmed label', async () => {
   const result = await deliver();
-  assert.equal(result.code, 200);
+  assert.equal(result.code, 202);
+  assert.equal(result.run.status, 'completed');
   assert.equal(result.reads[0].id, config.id);
   assert.equal(result.requests.length, 1);
   const { url, options } = result.requests[0];
@@ -104,6 +117,8 @@ test('only the configured repository, installation and opened issue can trigger 
   const installation = { id: 9 };
   const rule = labelConfig({ ...env, ISSUE_LABEL_INSTALLATION_ID: '9' });
   for (const args of [
+    { payload: { ...opened, sender: { id: 2, type: 'User' } } },
+    { payload: { ...opened, sender: { id: 1, type: 'Bot' } } },
     { event: 'pull_request' }, { event: 'ping' }, { payload: { ...opened, action: 'labeled' } },
     { payload: { ...opened, repository: { id: 99, full_name: config.repo } } },
     { payload: { ...opened, repository: { id: 37, full_name: 'another/project' } } },
@@ -122,6 +137,8 @@ test('never run someone else’s graph, a paused graph or an unsupported path', 
   for (const patch of [
     { user_id: 'other' }, { id: 'other' }, { repo_name: 'sample/other' }, { trigger_event: 'release' },
     { is_editing: true }, { is_notification_stopped: true }, { elements: [] },
+    { elements: [trigger, { ...action, data: { ...action.data, config: { label: 'other' } } }, edge] },
+    { elements: [trigger, action, edge, {source:'a',target:'t'}, {id:'b',data:{}}] },
     { elements: [trigger, action, { source: 'a', target: 't' }] },
     { elements: [trigger, { ...action, hidden: true }, edge] },
     { elements: [trigger, action, edge, { id: 'extra' }] },
@@ -129,13 +146,13 @@ test('never run someone else’s graph, a paused graph or an unsupported path', 
   ]) {
     const result = await deliver({ workflow: { ...saved, ...patch } });
     assert.equal(result.requests.length, 0);
-    assert.equal(result.message, 'Workflow skipped');
+    assert.equal(result.run.status, 'skipped');
   }
 });
 
 test('failed loads, timeouts, rejected writes and missing labels cannot report success', async () => {
   const failedLoad = await deliver({ workflow: new Error('sensitive details') });
-  assert.equal(failedLoad.code, 502);
+  assert.equal(failedLoad.run.status, 'retrying');
   assert.equal(failedLoad.requests.length, 0);
   for (const reply of [
     async () => { throw new Error('sensitive details'); },
@@ -143,8 +160,98 @@ test('failed loads, timeouts, rejected writes and missing labels cannot report s
     async () => Response.json([{ name: 'unrelated' }]),
   ]) {
     const result = await deliver({ reply });
-    assert.equal(result.code, 502);
-    assert.equal(result.events.at(-1).type, 'workflow_execution_failed');
+    assert.ok(['failed','retrying'].includes(result.run.status));
+    assert.equal(result.events.at(-1).type, 'workflow_execution_' + result.run.status);
     assert.doesNotMatch(JSON.stringify([result.message, result.events]), /sensitive|test-token|completed/);
+  }
+});
+
+function path(...nodes) {
+  return [...nodes, ...nodes.slice(1).map((node, i) => ({ source: nodes[i].id, target: node.id }))];
+}
+const filter = { id: 'filter', data: { type: 'condition', templateId: 'condition',
+  config: { field: 'title', operator: 'starts_with', value: 'bug' } } };
+const instruction = 'Is this a bug report?';
+const agent = { id: 'agent', data: { type: 'agent', templateId: 'ai-match', config: { instruction } } };
+const withAI = { ...env, ISSUE_LABEL_ACTOR_IDS: '1,2', AI_MATCH_OPENAI_KEY: 'ai-key',
+  AI_MATCH_MODEL: 'test-model', AI_MATCH_INSTRUCTION: instruction };
+const aiRule = labelConfig(withAI);
+const aiWorkflow = { ...saved, elements: path(trigger, filter, agent, action) };
+const aiResult = content => Response.json({
+  choices: [{ message: { content }, finish_reason: 'stop' }],
+});
+
+test('case insensitive conditions support labels, negative matches, author, body and PR metadata', () => {
+  const input = { label: ['Frontend', 'bug'], author: 'OctoCat', body: 'HELLO', draft: 'false' };
+  assert.equal(matches(input, { field: 'label', operator: 'equals', value: ' BUG ' }), true);
+  assert.equal(matches(input, { field: 'label', operator: 'not_contains', value: 'end' }), false);
+  assert.equal(matches(input, { field: 'body', operator: 'contains', value: 'ell' }), true);
+  assert.equal(matches(input, { field: 'author', operator: 'starts_with', value: 'octo' }), true);
+  assert.equal(matches(input, { field: 'draft', operator: 'equals', value: 'false' }), true);
+  assert.equal(matches(input, { field: 'base', operator: 'not_contains', value: 'main' }), false);
+});
+
+test('PR labeling requires a matching base repository, PR trigger and PR action', async () => {
+  const pr = { ...opened.issue, base: { ref: 'main', repo: { id: 37 } } };
+  const payload = { ...opened, issue: undefined, pull_request: pr };
+  const workflow = { ...saved, trigger_event: 'pull_request', elements: path(
+    { ...trigger, data: { ...trigger.data, templateId: 'pull_request-trigger' } },
+    { ...filter, data: { ...filter.data, config: { field: 'base', operator: 'equals', value: 'MAIN' } } },
+    { ...action, data: { ...action.data, templateId: 'add-pr-label' } },
+  ) };
+  const good = await deliver({ event: 'pull_request', workflow, payload });
+  assert.equal(good.run.status, 'completed');
+  assert.equal(good.requests.length, 1);
+  const wrongBase = { ...pr, base: { ref: 'main', repo: { id: 72 } } };
+  assert.equal((await deliver({ event: 'pull_request', workflow,
+    payload: { ...payload, pull_request: wrongBase } })).requests.length, 0);
+  assert.equal((await deliver({ event: 'pull_request', payload })).requests.length, 0);
+});
+
+test('AI needs explicit operator approval, matching actors, privacy and successful filters', async () => {
+  assert.throws(() => labelConfig({ ...withAI, ISSUE_LABEL_ACTOR_IDS: '' }));
+  for (const args of [
+    { rule: config }, { rule: labelConfig({ ...withAI, ISSUE_LABEL_ACTOR_IDS: '2' }) },
+    { rule: labelConfig({ ...withAI, AI_MATCH_INSTRUCTION: 'different' }) },
+    { payload: { ...opened, repository: { ...opened.repository, private: true } } },
+    { payload: { ...opened, issue: { ...opened.issue, title: 'unrelated' } } },
+    { workflow: { ...saved, elements: path(trigger, agent, filter, action) } },
+    { workflow: { ...saved, elements: path(trigger, agent, { ...agent, id: 'dup' }, action) } },
+  ]) {
+    const result = await deliver({ rule: aiRule, workflow: aiWorkflow, ...args });
+    assert.equal(result.requests.length, 0);
+  }
+});
+
+test('AI receives only the title and bounded body before a confirmed GitHub write', async () => {
+  let calls = 0;
+  const result = await deliver({ rule: aiRule, workflow: aiWorkflow,
+    payload: { ...opened, issue: { ...opened.issue, body: 'x'.repeat(5000) } },
+    reply: async () => ++calls === 1 ? aiResult('{"match":true}') : Response.json([{ name: config.label }]),
+  });
+  assert.equal(result.run.status, 'completed');
+  assert.equal(result.requests.length, 2);
+  const [model, github] = result.requests;
+  assert.equal(model.url, 'https://api.openai.com/v1/chat/completions');
+  assert.equal(model.options.headers.Authorization, 'Bearer ai-key');
+  assert.equal(github.options.headers.Authorization, 'Bearer test-token');
+  const body = JSON.parse(model.options.body);
+  assert.equal(body.store, false);
+  assert.equal(body.response_format.json_schema.strict, true);
+  assert.deepEqual(JSON.parse(body.messages[1].content), { title: 'Bug report', body: 'x'.repeat(4000) });
+  assert.doesNotMatch(model.options.body, /sample\/project|octocat|test-token/);
+  assert.equal(result.reads.length, 2);
+});
+
+test('a negative, refused, truncated or malformed AI reply never writes to GitHub', async () => {
+  for (const response of [
+    aiResult('{"match":false}'), aiResult('{"match":true,"label":"other"}'),
+    aiResult('{"match":"yes"}'), aiResult('not JSON'),
+    Response.json({ choices: [{ message: { refusal: 'no' }, finish_reason: 'stop' }] }),
+    Response.json({ choices: [{ message: { content: '{"match":true}' }, finish_reason: 'length' }] }),
+  ]) {
+    const result = await deliver({ rule: aiRule, workflow: aiWorkflow, reply: async () => response });
+    assert.equal(result.requests.length, 1);
+    assert.ok(['failed', 'skipped'].includes(result.run.status));
   }
 });

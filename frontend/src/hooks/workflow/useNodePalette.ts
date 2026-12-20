@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Node } from 'reactflow';
 import { NodeData } from '@/components/worrkflow/types';
 import { 
-  GitBranch, 
+  ListFilter, Bot,
   GitPullRequest, 
   GitCommit, 
   Play, 
@@ -23,7 +23,7 @@ import {
 interface NodeTemplate {
   id: string;
   label: string;
-  type: 'trigger' | 'action' | 'github' | 'custom';
+  type: NodeData['type'];
   icon: React.ElementType;
   description: string;
   category: string;
@@ -60,6 +60,16 @@ const triggerTemplates: NodeTemplate[] = [
 
 // Define actions for each trigger type
 const actionTemplates: NodeTemplate[] = [
+  {
+    id: 'condition', label: 'Condition', type: 'condition', icon: ListFilter,
+    description: 'Continue only when a field matches',
+    category: 'Triage filters', relatedTo: ['issues-trigger', 'pull_request-trigger']
+  },
+  {
+    id: 'ai-match', label: 'AI match', type: 'agent', icon: Bot,
+    description: 'Check an approved instruction',
+    category: 'Triage filters', relatedTo: ['issues-trigger', 'pull_request-trigger']
+  },
   // Issue Actions
   {
     id: 'create-issue',

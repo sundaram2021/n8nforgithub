@@ -9,7 +9,7 @@ export interface Dimensions {
 // Node data types based on your workflow requirements
 export interface NodeData {
   label: string;
-  type: 'trigger' | 'action'| 'github' | 'custom';
+  type: 'trigger' | 'action' | 'agent' | 'condition' | 'github' | 'custom';
   description?: string;
   config?: Record<string, unknown>; // For node-specific configuration
   inputs?: Record<string, unknown>; // Input parameters
@@ -148,6 +148,7 @@ export interface SaveWorkflowResponse {
 }
 
 export interface WorkflowListItem {
+  is_notification_stopped: boolean;
   id: string;
   name: string;
   repo_name: string;

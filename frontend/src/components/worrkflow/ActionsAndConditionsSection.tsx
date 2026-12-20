@@ -45,8 +45,13 @@ export const ActionsAndConditionsSection = ({
             {relevantActions.length > 0 && (
                 <div className="mb-6">
                     <h3 className="text-sm font-medium text-sidebar-foreground/70 mb-3 uppercase tracking-wide">
-                        Actions
+                        Steps
                     </h3>
+                    {relevantActions.some(action => action.type === 'condition') && (
+                        <p className="mb-3 text-xs text-muted-foreground">
+                            For automatic labeling, connect the trigger, optional conditions, optional AI match and label in order. Enable the rule on the server.
+                        </p>
+                    )}
                     <div className="space-y-4">
                         {Object.entries(groupNodesByCategory(relevantActions)).map(([category, categoryNodes]) => (
                             <div key={category}>
@@ -69,33 +74,6 @@ export const ActionsAndConditionsSection = ({
                 </div>
             )}
 
-            {/* Conditions Section
-            {relevantConditions.length > 0 && (
-                <div className="mb-6">
-                    <h3 className="text-sm font-medium text-sidebar-foreground/70 mb-3 uppercase tracking-wide">
-                        Conditions
-                    </h3>
-                    <div className="space-y-4">
-                        {Object.entries(groupNodesByCategory(relevantConditions)).map(([category, categoryNodes]) => (
-                            <div key={category}>
-                                <h4 className="text-xs font-medium text-sidebar-foreground/50 mb-2">
-                                    {category}
-                                </h4>
-                                <div className="space-y-2">
-                                    {categoryNodes.map(node => (
-                                        <NodeCard
-                                            key={node.id}
-                                            node={node}
-                                            isDisabled={false}
-                                            onDragStart={onDragStart}
-                                        />
-                                    ))}
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            )} */}
         </div>
     );
 };
