@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "demo": "vite build --mode demo --outDir .demo && node ../backend/src/demo.js",
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",

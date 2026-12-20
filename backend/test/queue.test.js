@@ -143,3 +143,19 @@ test('fan-out errors roll back the whole batch and the previous schema migrates 
   assert.equal(await migrated.tick(), true);
   assert.equal(migrated.history('owner', config.id)[0].status, 'completed');
 });
+
+test('an uncertain comment submission remains reserved after reopening the SQLite queue', async t => {
+  const { start, advance } = fixture(t);
+  const reservations = [];
+  const send = async (run, checkpoint) => {
+    reservations.push(checkpoint.reserveComment('issue-marker'));
+    return { status: 'failed', detail: 'Lost response', retryable: true };
+  };
+  const first = start(send);
+  first.enqueue(entry());
+  await first.tick();
+  advance(5100);
+  const second = start(send);
+  await second.tick();
+  assert.deepEqual(reservations, [true, false]);
+});

@@ -81,9 +81,10 @@ export function compile(workflow, run, config) {
   const mode = trigger.config?.matchMode ?? 'all';
   if (!['all', 'any'].includes(mode)) return null;
   const action = path.at(-1).data;
-  const template = run.event === 'issues' ? 'add-issue-label' : 'add-pr-label';
+  const template = (run.event === 'issues' ? 'add-issue-' : 'add-pr-') + (config.comment ? 'comment' : 'label');
   if (trigger.type !== 'trigger' || trigger.templateId !== run.event + '-trigger' ||
       action.type !== 'action' || action.templateId !== template ||
+      action.config?.comment !== config.comment ||
       (action.config?.label !== undefined && (config.labels.length !== 1 || action.config.label !== config.label)) ||
       (action.config?.labels !== undefined && JSON.stringify(action.config.labels) !== JSON.stringify(config.labels))) return null;
   let hasAgent = false;

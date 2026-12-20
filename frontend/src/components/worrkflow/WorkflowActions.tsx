@@ -43,7 +43,7 @@ export const WorkflowActions = ({
             <Button
                 size="sm"
                 className={`flex items-center ${isWorkflowRunning ? 'bg-destructive hover:bg-destructive/90' : 'bg-success text-success-foreground hover:bg-success/90'}`}
-                title="Watch live events. Server-side labeling is configured separately."
+                title="Watch live events. Server automation is configured separately."
                 aria-label={isWorkflowRunning ? 'Stop preview' : 'Start preview'}
                 onClick={handleRun}
                 disabled={!hasWorkflowId}

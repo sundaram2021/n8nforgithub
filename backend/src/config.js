@@ -44,7 +44,7 @@ function aiSettings(env, actors, enabled, approvedInstruction) {
 }
 
 function buildRule(env, rule) {
-  const { id, repo, repoId, installationId, actors = [], ownerId, tokenEnv, labels, ai = false } = rule;
+  const { id, repo, repoId, installationId, actors = [], ownerId, tokenEnv, labels = [], comment, commentAuthorId, ai = false } = rule;
   if (!text(id) || id !== id.trim() || !text(repo) || !/^[a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+$/.test(repo) ||
       ['.', '..'].includes(repo.split('/')[1]) || !text(env.WEBHOOK_SECRET)) {
     throw new Error('Workflow ID, valid repository and webhook secret are required');
@@ -53,7 +53,13 @@ function buildRule(env, rule) {
       !Array.isArray(actors) || !actors.every(validId)) {
     throw new Error('Expected positive numeric IDs for the repository, actors and optional installation');
   }
-  if (!Array.isArray(labels) || labels.length < 1 || labels.length > 20 ||
+  if (comment !== undefined || commentAuthorId !== undefined) {
+    if (rule.labels !== undefined || !validId(commentAuthorId) || !actors.length ||
+        !text(comment) || text(comment) !== comment || comment.length > 1000 ||
+        /@|<!--|[\u0000-\u0009\u000b-\u001f]/.test(comment)) {
+      throw new Error('Approve one plain comment with a numeric author and allowed actors, without labels or mentions');
+    }
+  } else if (!Array.isArray(labels) || labels.length < 1 || labels.length > 20 ||
       labels.some(label => !text(label) || text(label) !== label || label.length > 50) ||
       new Set(labels.map(label => label.toLowerCase())).size !== labels.length) {
     throw new Error('Choose one to twenty distinct, nonempty labels');
@@ -72,6 +78,7 @@ function buildRule(env, rule) {
     instruction: options.instruction, model: options.model,
     allowPrivateAI: options.allowPrivateAI === true, ownerId,
     labels: labels.length > 1 ? labels : undefined,
+    comment, commentAuthorId,
     endpoint: options.custom ? options.base : undefined,
     format: options.format === 'json_schema' ? undefined : options.format,
     bodyLimit: options.bodyLimit === 4000 ? undefined : options.bodyLimit,
@@ -103,7 +110,7 @@ export function workflowRules(env) {
   try { rules = JSON.parse(source); }
   catch { throw new Error('WORKFLOW_RULES must be valid JSON'); }
   if (!Array.isArray(rules) || rules.length > 100) throw new Error('Expected an array of up to 100 workflows');
-  const allowed = new Set(['id','ownerId','repo','repoId','labels','tokenEnv','actors','installationId','ai','instruction']);
+  const allowed = new Set(['id','ownerId','repo','repoId','labels','comment','commentAuthorId','tokenEnv','actors','installationId','ai','instruction']);
   const ids = new Set();
   return rules.map(rule => {
     if (!text(rule?.ownerId) || rule.ownerId !== rule.ownerId.trim() || ids.has(rule.id) ||

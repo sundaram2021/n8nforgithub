@@ -39,7 +39,10 @@ function open(path) {
     if (!columns.has('leaseId')) db.exec('ALTER TABLE runs ADD COLUMN leaseId TEXT');
     if (!columns.has('leaseUntil')) db.exec('ALTER TABLE runs ADD COLUMN leaseUntil INTEGER');
     if (!columns.has('confirmed')) db.exec('ALTER TABLE runs ADD COLUMN confirmed INTEGER DEFAULT 0');
-    db.exec(`CREATE INDEX IF NOT EXISTS pending ON runs(status, nextAttemptAt);
+    db.exec(`CREATE TABLE IF NOT EXISTS comment_attempts (
+      marker TEXT PRIMARY KEY, runId TEXT NOT NULL, createdAt INTEGER NOT NULL
+    );
+      CREATE INDEX IF NOT EXISTS pending ON runs(status, nextAttemptAt);
       CREATE INDEX IF NOT EXISTS history ON runs(workflowId, userId, createdAt DESC);
       CREATE INDEX IF NOT EXISTS leases ON runs(status, leaseUntil);`);
   });
@@ -102,6 +105,7 @@ export function createQueue({ path, config, rules = [config], execute, now = Dat
   }
 
   function expire() {
+    db.prepare('DELETE FROM comment_attempts WHERE createdAt <= ?').run(now() - 30 * DAY);
     db.prepare(`UPDATE runs SET status='skipped', detail='Delivery expired', updatedAt=?,
       input=NULL, nextAttemptAt=NULL WHERE createdAt <= ? AND status IN ('queued','retrying')`)
       .run(now(), now() - DAY);
@@ -113,7 +117,7 @@ export function createQueue({ path, config, rules = [config], execute, now = Dat
 
   const recover = db.prepare(`UPDATE runs SET
     status=CASE WHEN confirmed THEN 'completed' WHEN attempts >= ? OR manual THEN 'failed' ELSE 'retrying' END,
-    detail=CASE WHEN confirmed THEN 'GitHub confirmed the labels' ELSE 'Worker lease expired' END,
+    detail=CASE WHEN confirmed THEN detail ELSE 'Worker lease expired' END,
     updatedAt=?, nextAttemptAt=CASE WHEN confirmed OR attempts >= ? OR manual THEN NULL ELSE ? END,
     input=CASE WHEN confirmed OR manual THEN NULL ELSE input END, leaseId=NULL, leaseUntil=NULL
     WHERE status='running' AND (leaseUntil IS NULL OR leaseUntil <= ?) AND ${scope}`);
@@ -126,7 +130,9 @@ export function createQueue({ path, config, rules = [config], execute, now = Dat
   const renew = db.prepare('UPDATE runs SET leaseUntil=? ' + ownership);
   const pin = db.prepare('UPDATE runs SET graph=? ' + ownership);
   const matched = db.prepare('UPDATE runs SET matched=1 ' + ownership);
-  const confirmed = db.prepare('UPDATE runs SET confirmed=1, input=NULL ' + ownership);
+  const confirmed = db.prepare('UPDATE runs SET confirmed=1, input=NULL, detail=? ' + ownership);
+  const reserve = db.prepare('INSERT OR IGNORE INTO comment_attempts VALUES (?, ?, ?)');
+  const rejected = db.prepare('DELETE FROM comment_attempts WHERE marker=? AND runId=?');
   const finish = db.prepare(`UPDATE runs SET status=?, detail=?, updatedAt=?, nextAttemptAt=?,
     input=CASE WHEN ? THEN input ELSE NULL END, leaseId=NULL, leaseUntil=NULL ${ownership}`);
 
@@ -149,7 +155,21 @@ export function createQueue({ path, config, rules = [config], execute, now = Dat
       assertLease: () => guarded(renew, now() + LEASE),
       pinGraph: hash => guarded(pin, hash),
       recordMatch: () => guarded(matched),
-      recordWrite: () => { guarded(confirmed); run.confirmed = 1; },
+      // A lost POST response is ambiguous. Reserve before sending, then leave
+      // the marker in place so future attempts can only check for the comment.
+      reserveComment: marker => transaction(db, () => {
+        guarded(renew, now() + LEASE);
+        return reserve.run(marker, run.id, now()).changes === 1;
+      }),
+      rejectComment: marker => transaction(db, () => {
+        guarded(renew, now() + LEASE);
+        rejected.run(marker, run.id);
+      }),
+      recordWrite: (detail = 'GitHub confirmed the labels') => {
+        guarded(confirmed, detail);
+        run.confirmed = 1;
+        run.detail = detail;
+      },
     };
     const heartbeat = setInterval(() => {
       try { checkpoint.assertLease(); } catch { controller.abort(); }
@@ -169,7 +189,7 @@ export function createQueue({ path, config, rules = [config], execute, now = Dat
       clearInterval(heartbeat);
     }
     if (controller.signal.aborted) return false;
-    if (run.confirmed) result = { status: 'completed', detail: 'GitHub confirmed the labels' };
+    if (run.confirmed) result = { status: 'completed', detail: run.detail };
     const retrying = result.retryable && run.attempts < MAX_ATTEMPTS && !run.manual;
     const status = retrying ? 'retrying' : result.status;
     const delay = Math.max(run.attempts === 1 ? 5000 : 30000, result.delay || 0);

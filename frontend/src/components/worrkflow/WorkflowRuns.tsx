@@ -10,7 +10,7 @@ type RunOwner = Pick<WorkflowSchema, 'id' | 'user_id' | 'name' | 'repo_name'>;
 
 interface RunHistory {
   runs: Run[];
-  approval?: { labels: string[]; ai: boolean };
+  approval?: { labels: string[]; ai: boolean; comment?: string };
 }
 
 interface Run {
@@ -49,7 +49,8 @@ function RunList({ workflow }: { workflow: RunOwner }) {
       const { runs, approval } = await (await request(workflow, undefined, signal)).json();
       if (!Array.isArray(runs)) throw new Error('Missing runs');
       if (approval && (!Array.isArray(approval.labels) ||
-          !approval.labels.every((name: unknown) => typeof name === 'string') || typeof approval.ai !== 'boolean'))
+          !approval.labels.every((name: unknown) => typeof name === 'string') || typeof approval.ai !== 'boolean' ||
+          (approval.comment !== undefined && typeof approval.comment !== 'string')))
         throw new Error('Invalid approval');
       return { runs, approval } as RunHistory;
     },
@@ -78,7 +79,8 @@ function RunList({ workflow }: { workflow: RunOwner }) {
       {retry.isError && <p role="alert">Retry could not be confirmed. Refresh to check the latest status.</p>}
       {!isError && data?.approval && (
         <section className="mb-4 space-y-2 rounded-lg border p-3 text-sm" aria-label="Server approval">
-          <h3 className="font-medium">Approved labels</h3>
+          <h3 className="font-medium">{data.approval.comment ? 'Approved comment' : 'Approved labels'}</h3>
+          {data.approval.comment && <p className="whitespace-pre-wrap break-words">{data.approval.comment}</p>}
           <ul className="flex flex-wrap gap-1.5">
             {data.approval.labels.map(name => (
               <li key={name} className="rounded-md bg-muted px-2 py-1 text-xs break-all">{name}</li>
@@ -112,7 +114,7 @@ function RunList({ workflow }: { workflow: RunOwner }) {
             {run.status === 'failed' && run.canRetry && (
               confirmId === run.id ? (
                 <div className="space-y-2">
-                  <p>This can apply the approved labels on GitHub. Only one manual retry is available.</p>
+                  <p>This can run the approved action on GitHub. Only one manual retry is available.</p>
                   <Button size="sm" disabled={retry.isPending} onClick={() => retry.mutate(run.id)}>Confirm retry</Button>
                   <Button size="sm" disabled={retry.isPending} variant="ghost" onClick={() => setConfirmId(undefined)}>Cancel</Button>
                 </div>

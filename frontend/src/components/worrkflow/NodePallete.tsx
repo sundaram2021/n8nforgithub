@@ -65,7 +65,8 @@ export default function NodePalette({ onDragStart, nodes, onTemplate }: NodePale
           <Button variant="outline" size="sm" onClick={() => onTemplate('any')}>Bug or regression</Button>
           <Button variant="outline" size="sm" onClick={() => onTemplate('pull_request')}>PRs targeting main</Button>
           <Button variant="outline" size="sm" onClick={() => onTemplate('ai')}>AI issue triage</Button>
-          <p className="text-xs text-muted-foreground">Drafts only. Automatic labeling requires server approval.</p>
+          <Button variant="outline" size="sm" onClick={() => onTemplate('comment')}>Acknowledge bug reports</Button>
+          <p className="text-xs text-muted-foreground">Drafts only. Automatic writes require server approval.</p>
         </section>
       )}
       {!selectedTrigger ? (

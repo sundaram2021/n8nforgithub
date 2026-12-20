@@ -24,6 +24,8 @@ const nodeColors = {
 
 const WorkflowNode = memo(({ id, data, selected, targetPosition, sourcePosition }: NodeProps<NodeData>) => {
     const isFilter = data.type === 'agent' || data.type === 'condition';
+    const isComment = data.type === 'action' &&
+        (data.templateId === 'add-issue-comment' || data.templateId === 'add-pr-comment');
     const triageTrigger = data.type === 'trigger' &&
         (data.templateId === 'issues-trigger' || data.templateId === 'pull_request-trigger');
     const Icon = nodeIcons[data.type] || Settings;
@@ -33,7 +35,7 @@ const WorkflowNode = memo(({ id, data, selected, targetPosition, sourcePosition 
             "relative min-w-[200px] rounded-lg border-2 bg-card p-4 shadow-lg transition-all duration-200",
             nodeColors[data.type],
             selected && "ring-2 ring-primary ring-offset-2 ring-offset-background",
-            isFilter ? "w-[268px]" : "max-w-[300px]",
+            isFilter || isComment ? "w-[268px]" : "max-w-[300px]",
             "hover:shadow-xl"
         )}>
             <Handle
@@ -62,7 +64,7 @@ const WorkflowNode = memo(({ id, data, selected, targetPosition, sourcePosition 
                 </div>
             </div>
 
-            {(isFilter || triageTrigger) && <TriageFields id={id} data={data} />}
+            {(isFilter || isComment || triageTrigger) && <TriageFields id={id} data={data} />}
             <Handle
                 type="source"
                 position={sourcePosition ?? Position.Bottom}

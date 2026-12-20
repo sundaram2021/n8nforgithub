@@ -24,6 +24,16 @@ export default function TriageFields({ id, data }: { id: string; data: NodeData 
           <option value="all">All conditions</option>
           <option value="any">Any condition</option>
         </select>
+      ) : data.type === 'action' ? (
+        <>
+          <label>
+            Approved comment
+            <textarea rows={3} maxLength={1000} className={control} value={String(config.comment ?? '')}
+              placeholder="Paste the approved text for automation"
+              onChange={e => update('comment', e.target.value)} />
+          </label>
+          <p className="text-muted-foreground">Automatic replies require an exact match with server approval.</p>
+        </>
       ) : data.type === 'agent' ? (
         <>
           <label>

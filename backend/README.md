@@ -1,6 +1,6 @@
 # n8nforgithub backend
 
-The Express server verifies GitHub webhooks, shows incoming events to signed-in editors, and runs approved issue and pull request labeling workflows. A SQLite queue keeps accepted deliveries across restarts. **Automatic writes and model requests are off by default.**
+The Express server verifies GitHub webhooks, shows incoming events to signed-in editors, and runs approved issue and pull request labeling and comment workflows. A SQLite queue keeps accepted deliveries across restarts. **Automatic writes and model requests are off by default.**
 
 [Operator setup](#start-the-server) · [Multiple workflows](#approve-multiple-workflows) · [Local inference](#local-or-custom-inference) · [Runs and retries](#delivery-history-and-retries)
 
@@ -32,9 +32,9 @@ For a fresh Supabase project, [schema.sql](schema.sql) creates the editor tables
 1. Create the labels you want to apply in a test repository. In the editor, connect **Issues → Add Label** or **Pull Request → Add Label**, then save. Copy the workflow ID from the saved workflow URL.
 2. Check the repository's webhook settings. It should send JSON for issues and pull requests to `https://your-host/webhooks/<supabase-user-id>` using `WEBHOOK_SECRET`. The editor can register it through `POST /register-webhook` with `userId`, `owner`, `repo` and a token with webhook administration permission. This route requires the matching Supabase session as a bearer token.
 3. Choose **either** the multiple workflow format or the single workflow variables below. Restart the backend and open a new issue or pull request.
-4. Open **Runs** in the editor. `202 Workflow queued` confirms storage. Completion means GitHub returned every approved label. Closing preview leaves background execution active.
+4. Open **Runs** in the editor. `202 Workflow queued` confirms storage. Completion means GitHub confirmed every approved label or the approved comment. Closing preview leaves background execution active.
 
-Only `issues.opened` and `pull_request.opened` are eligible. The sender must be the human GitHub user who authored the item. Checks include repository name and numeric ID, installation, allowed actors, and the base repository for pull requests. During execution, the worker verifies the saved workflow's owner, repository, trigger, pause and edit flags. Label additions preserve other labels. A subsequent `labeled` event cannot trigger another write.
+Only `issues.opened` and `pull_request.opened` are eligible. The sender must be the human GitHub user who authored the item. Checks include repository name and numeric ID, installation, allowed actors, and the base repository for pull requests. During execution, the worker verifies the saved workflow's owner, repository, trigger, pause and edit flags. Label additions preserve other labels. Subsequent `labeled` and comment events cannot trigger another write.
 
 ### Approve multiple workflows
 
@@ -48,17 +48,31 @@ WORKFLOW_RULES='[{"id":"flow-a","ownerId":"user-id","repo":"octocat/example","re
 | --- | --- |
 | `id`, `ownerId` | Unique saved workflow ID and Supabase owner ID |
 | `repo`, `repoId` | Exact GitHub full name and numeric `repository.id` |
-| `labels` | 1–20 distinct existing labels applied in one GitHub request |
-| `tokenEnv` | Name of a server environment variable holding a scoped GitHub token with label write permission |
+| `labels` | 1–20 distinct existing labels applied in one GitHub request. Omit for comments. |
+| `tokenEnv` | Name of a server environment variable holding a scoped GitHub token with the required write permission |
 | `installationId` | Optional numeric GitHub App installation ID. Omit for ordinary repository webhooks. |
 | `actors` | Optional numeric GitHub user IDs. An empty list permits all human authors for deterministic workflows. AI requires a nonempty list. |
 | `ai`, `instruction` | Set `ai` to `true` to permit the AI node. Optionally override the global criterion with an exact per-rule instruction. |
 
 A matching delivery is committed for all eligible workflows together. One rule can skip while another completes. Each has independent retry state, credentials and history. Duplicate workflow IDs, unknown fields and missing token references fail startup. To disable a rule, remove it and restart every worker. To disable all automatic actions, leave both `WORKFLOW_RULES` and `ISSUE_LABEL_WORKFLOW_ID` empty.
 
+### Approve comments
+
+Save an **Acknowledge bug reports** template or connect **Issues → Condition → Add Comment**. Pull requests use **Add PR Comment**. Choose one final action per workflow. A separate rule can label the same item.
+
+Use `WORKFLOW_RULES` with the exact saved comment, a nonempty allowlist of GitHub sender IDs and the numeric account ID of the commenting user. Keep `labels` absent. Set `REPLY_TOKEN` separately to a user token that can read the authenticated account and read and write comments in the test repository. Installation access tokens cannot satisfy this account check.
+
+```dotenv
+WORKFLOW_RULES='[{"id":"flow-c","ownerId":"user-id","repo":"octocat/example","repoId":42,"comment":"Thanks for the report. We will review the reproduction steps.","commentAuthorId":87654,"tokenEnv":"REPLY_TOKEN","actors":[12345]}]'
+```
+
+Comment text is static, with 1–1,000 characters. Mentions, HTML comment markers, surrounding whitespace and control characters other than newlines are rejected. No issue text or model output is interpolated. The worker verifies the authenticated account before submission and rechecks the workflow after reading past comments.
+
+Each post includes a hidden marker derived from workflow ID, repository ID and item number. Only an exact response from the approved account confirms a write. The worker reads up to ten pages of 100 comments and stops if a complete scan would exceed that limit. It reserves the marker in SQLite before posting. A timeout or uncertain response leaves that reservation in place. Later attempts can confirm an existing comment without submitting it again. Explicit rejections such as a rate limit can release the reservation. A crash between reservation and submission can therefore require a human to check GitHub and handle a missed reply. Keep workers on the same SQLite file. A separate installation cannot coordinate the same write.
+
 ### Single workflow variables
 
-The original configuration remains supported. Leave `WORKFLOW_RULES` empty when using this format.
+The original label-only configuration remains supported. Leave `WORKFLOW_RULES` empty when using this format.
 
 | Variable | Meaning |
 | --- | --- |
@@ -71,9 +85,9 @@ The original configuration remains supported. Leave `WORKFLOW_RULES` empty when 
 
 ## Conditions and AI match
 
-Connect one trigger, up to eight filters, at most one AI match, and one matching label action in that order. The server rejects cycles, disconnected nodes, branching edges, hidden steps, unsupported actions and labels outside the approval.
+Connect one trigger, up to eight filters, at most one AI match, and one matching label or comment action in that order. The server rejects cycles, disconnected nodes, branching edges, hidden steps, unsupported actions and actions outside the approval.
 
-Choose **all** or **any** on the trigger. All is the default. For example, two filters can accept a title starting with `[bug]` **or** an item labeled `defect`. AI remains an independent required match whenever an AI node is present. With no filters, matching proceeds directly to AI or the label action.
+Choose **all** or **any** on the trigger. All is the default. For example, two filters can accept a title starting with `[bug]` **or** an item labeled `defect`. AI remains an independent required match whenever an AI node is present. With no filters, matching proceeds directly to AI or the approved action.
 
 Each condition accepts 1–200 characters. Comparisons ignore case and support equals, contains, starts with and does not contain. Fields include title, body, author login, labels, PR base branch and draft status (`true` or `false`). A positive label filter checks for any matching label. A negative filter passes only if no label contains the value.
 
@@ -121,7 +135,7 @@ The endpoint accepts uncompressed JSON up to 1 MB and verifies the original byte
 | --- | --- |
 | `queued`, `running` | Stored or executing |
 | `retrying` | Temporary error. Automatic retries wait 5 seconds and then 30 seconds, honoring longer numeric `Retry-After` delays. |
-| `completed` | GitHub confirmed all approved labels. |
+| `completed` | GitHub confirmed all approved labels or the approved comment. |
 | `skipped` | Filters failed, the graph was unsupported, the rule was paused, approval changed or the delivery expired. |
 | `failed` | Permanent error or exhausted attempts. Check target labels, permissions and provider settings before retrying. |
 
@@ -131,17 +145,19 @@ Both routes require `Authorization: Bearer <Supabase access token>` and verify c
 
 | Route | Result |
 | --- | --- |
-| `GET /workflows/:id/runs` | Latest 50 runs in `runs`, newest first. Approved owners also see `approval.labels` and `approval.ai`. Excludes item text and credentials. |
+| `GET /workflows/:id/runs` | Latest 50 runs in `runs`, newest first. Approved owners also see `approval.labels`, `approval.ai` and any approved `approval.comment`. Excludes item text and credentials. |
 | `POST /workflows/:id/runs/:runId/retry` | `202` when queued, `409` when no longer eligible |
 
 ## Workers and storage
 
 Use a persistent **local** SQLite volume. Several processes on the same host can share the file. Give each process a distinct HTTP port and identical rules, secrets and database path. Prefer one HTTP server with `WORKFLOW_CONCURRENCY` for live preview because Socket.IO rooms are local to the receiving process. The Runs endpoint reads shared history in either deployment.
 
-Stop older backend versions before upgrading. The first startup adds lease and confirmation columns to the existing database without replacing stored jobs. Workers claim runs atomically, renew 45-second leases every 15 seconds, and reject stale checkpoint updates. An expired lease allows another worker to recover the run. A confirmed GitHub write survives interruption before final status publication. If the process dies after GitHub accepts the request but before the confirmation checkpoint, the next attempt can repeat the request. Adding labels is idempotent while those labels remain applied.
+Stop older backend versions before upgrading. The first startup adds lease and confirmation columns to the existing database without replacing stored jobs. Workers claim runs atomically, renew 45-second leases every 15 seconds, and reject stale checkpoint updates. An expired lease allows another worker to recover the run. A confirmed GitHub write survives interruption before final status publication. If the process dies after GitHub accepts a label request but before the confirmation checkpoint, the next attempt can repeat the label request. Adding labels is idempotent while those labels remain applied.
 
-The database stores item fields for pending work. It clears input on confirmation, skip or final manual failure. Eligible failed inputs expire after 24 hours. History and duplicate protection expire after 30 days. Cleanup runs while the worker is active. Protect SQLite files, journal files and backups as private data.
+The database stores item fields for pending work. It clears input on confirmation, skip or final manual failure. Eligible failed inputs expire after 24 hours. History, duplicate protection and comment reservations expire after 30 days. Cleanup runs while the worker is active. Protect SQLite files, journal files and backups as private data.
 
 ## Tests
+
+[The local demo](../README.md#try-the-editor) starts a separate, loopback-only entry point with no production credentials. It uses signed requests to the same backend and checks duplicate delivery handling. The normal server never installs demo routes.
 
 Run `npm test` in `backend`. Tests use local HTTP and Socket.IO servers, a loopback chat fixture, multiple worker processes, temporary SQLite files, crash recovery and simulated provider failures. GitHub and Supabase requests are mocked. No production credential is required.

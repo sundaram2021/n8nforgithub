@@ -1,9 +1,10 @@
-import { digest } from './config.js';
+import { digest, validId } from './config.js';
 import { compile, matches } from './workflow.js';
 
 class ProviderError extends Error {
   constructor(provider, response) {
     super(`${provider} returned HTTP ${response.status}`);
+    this.status = response.status;
     const retryAfter = response.headers.get('retry-after');
     this.retryable = response.status >= 500 || [408, 429].includes(response.status) ||
       (response.status === 403 && (retryAfter || response.headers.get('x-ratelimit-remaining') === '0'));
@@ -62,6 +63,61 @@ const fail = detail => ({ status: 'failed', detail });
 const fingerprint = plan => digest((plan.mode === 'any' ? 'any:' : '') +
   JSON.stringify(plan.steps.map(node => node.data)));
 
+// A marker is stable across redeliveries, credential rotation and queue restarts.
+// Only a comment by the configured account with exactly the approved content
+// can confirm a write. A copied marker by another account has no effect.
+async function commentOnce({ request, config, run, signal, checkpoint, current }) {
+  const { id, repoId, repo, token, comment, commentAuthorId } = config;
+  const marker = digest(JSON.stringify([repoId, id, run.number]));
+  const suffix = '<!-- workflow-receipt:' + marker + ' -->';
+  const body = comment + '\n\n' + suffix;
+  const url = `https://api.github.com/repos/${repo}/issues/${run.number}/comments`;
+  const confirms = item => validId(item?.id) && item.user?.id === commentAuthorId && item.body === body;
+
+  for (let page = 1; page <= 10; page++) {
+    const res = await request(`${url}?per_page=100&page=${page}`, {
+      method: 'GET', redirect: 'error', signal,
+      headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + token },
+    });
+    if (!res.ok) throw new ProviderError('GitHub', res);
+    const items = await res.json();
+    if (!Array.isArray(items) || items.some(item =>
+      !validId(item?.id) || !validId(item.user?.id) || typeof item.body !== 'string')) {
+      return fail('Could not verify existing comments');
+    }
+    if (items.some(confirms)) return null;
+    if (items.some(item => item.user.id === commentAuthorId && item.body.includes(suffix))) {
+      return fail('A previous comment has been edited. Review it on GitHub.');
+    }
+    if (items.length < 100 && !res.headers.get('link')?.includes('rel="next"')) break;
+    if (page === 10) return fail('Too many comments to verify safely');
+  }
+
+  const account = await request('https://api.github.com/user', {
+    method: 'GET', redirect: 'error', signal,
+    headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + token },
+  });
+  if (!account.ok) throw new ProviderError('GitHub', account);
+  if ((await account.json())?.id !== commentAuthorId) return fail('Comment author does not match the approved account');
+  if (!await current()) return skip('Workflow changed during comment lookup');
+  signal.throwIfAborted();
+  if (!checkpoint.reserveComment(marker)) {
+    return { ...fail('Previous comment attempt unconfirmed. Check GitHub before intervening.'), retryable: true };
+  }
+  try {
+    const created = await post(request, 'GitHub', url, token, { body }, signal);
+    if (confirms(created)) return null;
+    return { ...fail('GitHub did not confirm the approved comment'), retryable: true };
+  } catch (error) {
+    // Keep the reservation for ambiguous responses, including all 5xx errors.
+    // Later attempts can still reconcile the marker through a read.
+    if (error instanceof ProviderError && [400, 401, 403, 404, 422, 429].includes(error.status)) {
+      checkpoint.rejectComment(marker);
+    }
+    throw error;
+  }
+}
+
 export function createExecutor({ room, loadWorkflow, request = fetch }) {
   return async (run, checkpoint, config) => {
     const signal = AbortSignal.any([checkpoint.signal, AbortSignal.timeout(config.timeout ?? 30_000)]);
@@ -80,6 +136,11 @@ export function createExecutor({ room, loadWorkflow, request = fetch }) {
       if (!run.graph) checkpoint.pinGraph(graph);
       assertCurrent();
 
+      const current = async () => {
+        const next = compile(await loadWorkflow(config.id, signal), run, config);
+        return next && fingerprint(next) === graph;
+      };
+      const confirmed = config.comment ? 'GitHub confirmed the comment' : 'GitHub confirmed the labels';
       const channel = room(run.userId);
       const emit = (event, extra = {}) => channel.emit(event, {
         event, workflowId: workflow.id, workflowName: workflow.name,
@@ -91,7 +152,7 @@ export function createExecutor({ room, loadWorkflow, request = fetch }) {
       const usesAI = plan.steps.some(node => node.data.type === 'agent');
       for (const step of plan.steps) {
         const { type } = step.data;
-        const nodeName = { condition: 'Condition', agent: 'AI match', action: 'Add Label' }[type];
+        const nodeName = { condition: 'Condition', agent: 'AI match', action: config.comment ? 'Add Comment' : 'Add Label' }[type];
         const node = { nodeId: step.id, nodeName, nodeType: type };
         emit('workflow_node_processing', { ...node, status: 'processing' });
         let detail;
@@ -109,12 +170,18 @@ export function createExecutor({ room, loadWorkflow, request = fetch }) {
             checkpoint.recordMatch();
           }
           detail = 'AI criterion matched';
+        } else if (config.comment) {
+          stage = 'GitHub comment';
+          assertCurrent();
+          const problem = await commentOnce({ request, config, run, signal, checkpoint, current });
+          if (problem) return problem;
+          checkpoint.recordWrite(confirmed);
+          detail = confirmed;
         } else {
           // A paused or edited workflow must not write after a slow AI request.
           if (usesAI) {
             stage = 'Workflow recheck';
-            const current = compile(await loadWorkflow(config.id, signal), run, config);
-            if (!current || fingerprint(current) !== graph) {
+            if (!await current()) {
               return skip('Workflow changed during AI classification');
             }
           }
@@ -136,7 +203,7 @@ export function createExecutor({ room, loadWorkflow, request = fetch }) {
           if (!matched) return skip('Conditions did not match');
         }
       }
-      return { status: 'completed', detail: 'GitHub confirmed the labels' };
+      return { status: 'completed', detail: confirmed };
     } catch (error) {
       if (error instanceof ProviderError) {
         return { ...fail(error.message), retryable: error.retryable, delay: error.delay };

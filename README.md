@@ -1,8 +1,22 @@
 # n8n for GitHub
 
-Build a visual workflow for a GitHub repository, inspect incoming events and run actions from the editor. When a new issue or pull request arrives, the server can run several saved workflows, check their conditions and apply the approved labels while the editor is closed.
+Build a visual workflow for a GitHub repository, inspect incoming events and run actions from the editor. When a new issue or pull request arrives, the server can run several saved workflows, check their conditions and apply approved labels or post a fixed acknowledgement while the editor is closed.
 
 [Watch the original demo](https://www.loom.com/share/7acc117d8e17463aa852456caaf89ece) · [Editor setup](frontend/README.md) · [Webhook and automation setup](backend/README.md)
+
+## Try the editor
+
+[Open the interactive demo](https://n8nforgithub.vercel.app/demo) and click **Run example**. Change the title to `Question about themes` and run again. The first report gets a simulated `triage` label. The second skips the action. Switch to **Auto-reply** and edit the approved text to see how the worker handles a policy mismatch.
+
+The hosted demo runs entirely in your browser. To run the same examples through the actual HTTP webhook handler and SQLite worker, use Node.js 24.24 or newer. From the repository root, run
+
+```sh
+npm --prefix backend ci
+npm --prefix frontend ci
+npm --prefix frontend run demo
+```
+
+Open [the local demo](http://127.0.0.1:5050/demo). Each click signs a sample issue or pull request, submits it over loopback, processes the saved graph in a fresh in-memory queue and resends the same delivery to check duplicate protection. A local adapter simulates GitHub responses. You need no GitHub account, Supabase project, API key or environment file. Stop with Ctrl+C.
 
 ## What runs automatically?
 
@@ -10,7 +24,7 @@ Build a visual workflow for a GitHub repository, inspect incoming events and run
 | --- | --- | --- |
 | Live preview | Signed GitHub events appear in the editor for the selected repository and trigger. | **Start Preview** and **Stop Preview** |
 | Manual actions | A button in an action card sends a real request to GitHub, such as adding a label or leaving a comment. | **Run on GitHub** |
-| Automatic triage | Workers check conditions, optionally call a classifier and apply up to 20 approved labels per workflow. | Server configuration. Disabled by default. |
+| Automatic triage | Workers check conditions, optionally call a classifier and apply up to 20 approved labels or one approved comment per workflow. | Server configuration. Disabled by default. |
 
 Use **Pause** and **Resume** on the dashboard to control each workflow independently. Closing the editor or stopping the preview leaves server automation active. Clear both `WORKFLOW_RULES` and `ISSUE_LABEL_WORKFLOW_ID` and restart all workers to disable automatic actions.
 
@@ -53,7 +67,11 @@ cd frontend && npm run dev
 | `Regression in the editor` | `triage` |
 | `Question about themes` | None |
 
-Open **Runs** from the dashboard or editor to see the approved labels, AI permission, the latest attempts and reasons for skipped items. A signed delivery is saved for every eligible workflow together. Each workflow has its own [retry history](backend/README.md#delivery-history-and-retries). Retrying one leaves the others alone.
+Open **Runs** from the dashboard or editor to see the approved action, AI permission, the latest attempts and reasons for skipped items. A signed delivery is saved for every eligible workflow together. Each workflow has its own [retry history](backend/README.md#delivery-history-and-retries). Retrying one leaves the others alone.
+
+### Acknowledge a bug report
+
+Choose **Acknowledge bug reports**. The Add Comment node holds an exact reply. A server operator must approve the same text, author account and permitted senders in [the comment rule](backend/README.md#approve-comments). The worker checks for a previous reply before writing. Retries after an ambiguous response check GitHub without blindly posting again.
 
 ### Optional AI check
 
@@ -63,5 +81,5 @@ Choose **AI issue triage** to require a match after the filters pass. The operat
 
 - Deploy the editor and backend together. Stop the previous backend before upgrading. The first startup migrates the existing SQLite queue. Keep the file on persistent local storage.
 - Start with one HTTP process and `WORKFLOW_CONCURRENCY=2`. Workers on the same host can share the database. Live preview uses process-local Socket.IO connections. Read [worker recovery and storage](backend/README.md#workers-and-storage) before adding processes.
-- Approve up to 100 workflows. The worker supports linear issue and pull request labeling. Other actions remain manual. Existing single-workflow settings still work.
+- Approve up to 100 workflows. Each linear issue or pull request graph ends in either a label or a comment action. Other actions remain manual. Existing single-workflow settings still work.
 - Webhook registration, preview and history require a Supabase session. Keep API keys, server credentials and webhook secrets out of browser settings. The editor handles a personal access token in the browser, so use a trusted deployment with a scoped token.

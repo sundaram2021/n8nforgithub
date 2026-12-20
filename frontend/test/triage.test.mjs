@@ -9,11 +9,12 @@ function elements(kind) {
 }
 
 test('all editor templates compile under the approved server policy', () => {
-  for (const kind of ['issues', 'pull_request', 'ai', 'any']) {
+  for (const kind of ['issues', 'pull_request', 'ai', 'any', 'comment']) {
     const graph = elements(kind);
     assert.equal(checkTriage(graph), undefined);
     const event = kind === 'pull_request' ? kind : 'issues';
     const config = { id: 'w', repo: 'owner/test', instruction: 'Does the report contain reproducible steps?' };
+    if (kind === 'comment') config.comment = graph[2].data.config.comment;
     const plan = compile({
       id: 'w', user_id: 'u', trigger_event: event, repo_name: config.repo,
       is_notification_stopped: false, is_editing: false, elements: graph.reverse(),

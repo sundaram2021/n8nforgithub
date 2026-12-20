@@ -43,7 +43,7 @@ export function SavedWorkflows({ userId }: { userId: string }) {
               </div>
               <div className="flex gap-2">
                 <Button variant="ghost" size="sm" disabled={toggle.isPending} onClick={() => {
-                  if (paused && !window.confirm('Resume this workflow? An approved server rule can label issues or pull requests on GitHub.')) return;
+                  if (paused && !window.confirm('Resume this workflow? An approved server rule can label or comment on issues or pull requests on GitHub.')) return;
                   toggle.mutate({ id: workflow.id, pause: !paused });
                 }}>{paused ? 'Resume' : 'Pause'}</Button>
                 <WorkflowRuns workflow={{ ...workflow, user_id: userId }} />

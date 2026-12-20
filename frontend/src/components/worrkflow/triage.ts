@@ -28,7 +28,7 @@ export function checkTriage(elements: WorkflowElement[]): string | undefined {
   }
   const mode = triggers[0].data.config?.matchMode ?? 'all';
   if (mode !== 'all' && mode !== 'any') return 'Choose all or any conditions on the trigger.';
-  const chainError = 'Connect the trigger, filters, optional AI match and label in one chain.';
+  const chainError = 'Connect the trigger, filters, optional AI match and action in one chain.';
   if (edges.length !== nodes.length - 1) return chainError;
   let node = triggers[0];
   let conditions = 0;
@@ -55,9 +55,13 @@ export function checkTriage(elements: WorkflowElement[]): string | undefined {
       agent = true;
       if (typeof config?.instruction !== 'string' || !config.instruction.trim() || config.instruction.length > 500)
         return 'Enter the approved AI instruction (1–500 characters).';
-    } else if (type !== 'action' || visited.size !== nodes.length ||
-        templateId !== (pr ? 'add-pr-label' : 'add-issue-label')) {
-      return chainError;
+    } else {
+      if (type !== 'action' || visited.size !== nodes.length) return chainError;
+      if (templateId === (pr ? 'add-pr-comment' : 'add-issue-comment')) {
+        if (typeof config?.comment !== 'string' || !config.comment.trim() || config.comment.length > 1000 ||
+            config.comment.trim() !== config.comment || /@|<!--/.test(config.comment))
+          return 'Enter the approved comment without mentions or surrounding spaces (1–1,000 characters).';
+      } else if (templateId !== (pr ? 'add-pr-label' : 'add-issue-label')) return chainError;
     }
   }
   if (node.data.type !== 'action') return chainError;
@@ -65,7 +69,7 @@ export function checkTriage(elements: WorkflowElement[]): string | undefined {
 
 // Templates are local drafts. The operator still has to approve a saved
 // workflow ID and, for AI, the exact instruction on the server.
-export type TriageTemplate = 'issues' | 'pull_request' | 'ai' | 'any';
+export type TriageTemplate = 'issues' | 'pull_request' | 'ai' | 'any' | 'comment';
 
 export function triageTemplate(kind: TriageTemplate) {
   const pr = kind === 'pull_request';
@@ -85,8 +89,11 @@ export function triageTemplate(kind: TriageTemplate) {
     type: 'agent', label: 'AI match', templateId: 'ai-match',
     config: { instruction: 'Does the report contain reproducible steps?' },
   });
-  steps.push({ type: 'action', label: pr ? 'Add PR Label' : 'Add Label',
-    templateId: pr ? 'add-pr-label' : 'add-issue-label' });
+  steps.push(kind === 'comment'
+    ? { type: 'action', label: 'Add Comment', templateId: 'add-issue-comment',
+      config: { comment: 'Thanks for the report. We will review the reproduction steps.' } }
+    : { type: 'action', label: pr ? 'Add PR Label' : 'Add Label',
+      templateId: pr ? 'add-pr-label' : 'add-issue-label' });
   const nodes = steps.map((data, i) => ({
     id: 'triage-' + i, type: 'workflowNode', data, position: { x: data.type === 'trigger' || data.type === 'action' ? 114 : 80, y: [12, 198, 499, 800][i] },
   }));

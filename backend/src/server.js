@@ -78,7 +78,7 @@ export function createBackend({ env, registerWebhook, resolveUser, loadWorkflow,
     const rule = approved.get(req.params.id);
     res.json({
       runs: queue.history(req.userId, req.params.id),
-      approval: { labels: rule.labels, ai: Boolean(rule.instruction) },
+      approval: { labels: rule.labels, ai: Boolean(rule.instruction), comment: rule.comment },
     });
   });
   app.post(runPath + '/:runId/retry', (req, res) => {

@@ -2,6 +2,10 @@
 
 The React editor uses React Flow for the graph, Supabase for sign-in and saved workflows, and Socket.IO for live events. Start with [the project setup](../README.md) for the database and webhook service.
 
+## Try the editor without an account
+
+Open `/demo` on the hosted app to simulate a workflow entirely in the browser. For the [signed webhook version](../README.md#try-the-editor), install both packages and run `npm run demo` here. Open `http://127.0.0.1:5050/demo`. The local editor uses a fresh queue per run and simulated GitHub responses. The history panel shows the latest five examples for the selected template. Reset restores its original graph.
+
 ## Local setup
 
 Use Node.js 24.24 or newer for the editor and its tests. From this directory, run
@@ -33,22 +37,23 @@ The server rule uses a separate backend credential and an approved graph. See th
 
 ## Build a triage workflow
 
-On an empty canvas, choose a template. You can change any field before saving. Templates are drafts. A server operator must separately approve each workflow and its labels.
+On an empty canvas, choose a template. You can change any field before saving. Templates are drafts. A server operator must separately approve each workflow and its action.
 
 | Template | Condition | Final action |
 | --- | --- | --- |
 | **Bug reports** | Issue title starts with `[bug]` | Add Label |
 | **Bug or regression** | Issue title contains either `bug` or `regression` | Add Label |
 | **PRs targeting main** | Base branch equals `main` | Add PR Label |
+| **Acknowledge bug reports** | Issue title starts with `[bug]` | Add Comment |
 | **AI issue triage** | Issue title starts with `[bug]` and the report passes the AI check | Add Label |
 
-For a custom rule, drag the trigger onto the canvas, then select **View Issues Actions** or **View Pull Request Actions**. Connect up to eight **Condition** nodes in sequence, optionally add **AI match**, and connect the matching label action. Conditions ignore case. On the trigger, choose **All conditions** to require every filter or **Any condition** to accept one or more. An AI match is always required when its node is present.
+For a custom rule, drag the trigger onto the canvas, then select **View Issues Actions** or **View Pull Request Actions**. Connect up to eight **Condition** nodes in sequence, optionally add **AI match**, and connect the matching label or comment action. For a comment, enter the exact [server-approved text](../backend/README.md#approve-comments). Conditions ignore case. On the trigger, choose **All conditions** to require every filter or **Any condition** to accept one or more. An AI match is always required when its node is present.
 
 The backend can use [a local classifier](../backend/README.md#local-or-custom-inference) or a remote provider. The AI instruction must match the [server setting](../backend/README.md#opt-in-to-openai) exactly. Keep credentials out of node text. Only approved actors can trigger model calls.
 
 ## Review a delivery
 
-Open **Runs** from the dashboard or the saved workflow. For an approved workflow, the panel lists the server-approved labels and AI permission. It refreshes every five seconds while open and shows the latest 50 runs with their attempts, outcomes and scheduled retries. For an eligible failed delivery, select **Retry** and then **Confirm retry**. This can apply the approved labels on GitHub. Other workflows keep their own history and retry state.
+Open **Runs** from the dashboard or the saved workflow. For an approved workflow, the panel lists the approved labels or comment and AI permission. It refreshes every five seconds while open and shows the latest 50 runs with their attempts, outcomes and scheduled retries. For an eligible failed delivery, select **Retry** and then **Confirm retry**. This can run the approved action on GitHub. Other workflows keep their own history and retry state.
 
 Choose **Pause** on the dashboard to stop the worker from starting new actions for this workflow. Already submitted requests can finish. Saving edits preserves the pause. **Resume** allows the server to process eligible deliveries again. Paused deliveries that were already skipped stay skipped.
 

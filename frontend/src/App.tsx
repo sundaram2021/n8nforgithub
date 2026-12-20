@@ -10,6 +10,7 @@ import { Provider } from 'react-redux';
 import store from './redux/store'; // Your Redux store
 import BreakingNewsTicker from "./components/StickyHeader";
 
+const Demo = lazy(() => import('./pages/Demo'));
 const WorkflowPage = lazy(() => import("./pages/WorkflowPage"));
 const RepositorySelect = lazy(() => import("./pages/RepositorySelect"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
@@ -28,7 +29,7 @@ const App = () => (
               <Route path="/" element={
                 <>
                   <BreakingNewsTicker
-                    url="https://sundaram2021.vercel.app"
+                    url="https://www.skspace.xyz"
                     text="The creator of this project is actively seeking job opportunities. If you’re hiring or can kindly refer me, I’d be truly grateful. — click here to view the portfolio and connect!"
                     speedMs={16000}
                     fixed={true}
@@ -36,6 +37,7 @@ const App = () => (
                   <Index />
                 </>
               } />
+              <Route path="/demo" element={<Demo />} />
               <Route path="/login" element={<Login />} />
               <Route path="/dashboard/" element={<Dashboard />} />
               <Route path="/repositories" element={<RepositorySelect />} />
