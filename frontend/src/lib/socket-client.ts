@@ -1,8 +1,9 @@
 import { io, Socket } from 'socket.io-client';
 
+import { backendOrigin } from './settings';
 import { supabase } from './supabase-client';
 
-const socket: Socket = io(import.meta.env.VITE_BACKEND_URL, { autoConnect: false });
+const socket: Socket = io(backendOrigin, { autoConnect: false });
 let currentToken: string | undefined;
 
 // A reconnect after a token refresh must use the new session.
@@ -59,14 +60,4 @@ export interface WorkflowErrorEvent {
   timestamp: string;
 }
 
-// Connect to the socket server
-socket.on('connect', () => {
-  console.log('Connected to socket server');
-});
-
-socket.on('disconnect', () => {
-  console.log('Disconnected from socket server');
-});
-
-// Export the socket instance and typed event listeners
 export { socket };

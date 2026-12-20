@@ -1,4 +1,5 @@
-"use client"
+import { disconnectGitHub } from '@/lib/github-session';
+import { toast } from './use-toast';
 
 import { supabase } from "@/lib/supabase-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -50,13 +51,14 @@ export const useSupabaseAuth = () => {
             if (error) throw error;
             return data;
         },
-        onError: (error) => {
-            console.error('Error signing in with GitHub:', error.message);
+        onError: () => {
+            toast({ title: 'Sign-in failed. Check the provider settings and retry.', variant: 'destructive' });
         },
     });
 
     const { mutate: signOut, isPending: isSigningOut } = useMutation({
         mutationFn: async () => {
+            disconnectGitHub();
             const { error: signOutError } = await supabase.auth.signOut();
             if (signOutError) throw signOutError;
         },
@@ -64,8 +66,8 @@ export const useSupabaseAuth = () => {
             queryClient.invalidateQueries({ queryKey: ['supabase', 'session'] });
             navigate('/login');
         },
-        onError: (error) => {
-            console.error('Error signing out:', error.message);
+        onError: () => {
+            toast({ title: 'Sign-out failed. Check your connection and try again.', variant: 'destructive' });
         },
     });
 

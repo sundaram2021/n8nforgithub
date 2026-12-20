@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { hookSecret } from './registration.js';
 import { digest } from './config.js';
 import { eventInput } from './workflow.js';
 
@@ -10,8 +11,14 @@ function validSignature(body, signature, secret) {
 }
 
 export function createWebhookHandler({ secret, config, rules = config ? [config] : [], room, queue }) {
-  return (req, res) => {
-    if (!validSignature(req.body, req.headers['x-hub-signature-256'], secret)) {
+  return async (req, res) => {
+    const { userId, repositoryId } = req.params;
+    if (!secret || !/^[a-zA-Z0-9_-]{1,128}$/.test(userId) ||
+        (repositoryId && !/^[1-9][0-9]{0,15}$/.test(repositoryId))) {
+      return res.status(401).send('Invalid callback');
+    }
+    const key = repositoryId ? hookSecret(secret, userId, repositoryId) : secret;
+    if (!validSignature(req.body, req.headers['x-hub-signature-256'], key)) {
       return res.status(401).send('Invalid signature');
     }
     let payload;
@@ -24,7 +31,9 @@ export function createWebhookHandler({ secret, config, rules = config ? [config]
       return res.status(400).send('Invalid payload');
     }
     const event = req.headers['x-github-event'];
-    const userId = req.params.userId;
+    if (repositoryId && payload.repository?.id !== Number(repositoryId)) {
+      return res.status(403).send('Unexpected repository');
+    }
     const matches = [];
     for (const rule of rules) {
       const input = eventInput(event, payload, userId, rule);
@@ -37,7 +46,7 @@ export function createWebhookHandler({ secret, config, rules = config ? [config]
       }
       let accepted;
       try {
-        accepted = queue.enqueue({ delivery, event, userId, matches, digest: digest(req.body) });
+        accepted = await queue.enqueue({ delivery, event, userId, matches, digest: digest(req.body) });
       } catch {
         return res.status(503).send('Cannot persist delivery');
       }

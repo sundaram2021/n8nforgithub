@@ -2,10 +2,6 @@
 -- tables and policies before migrating. Do not drop existing data.
 begin;
 
-create table public.github_pat (
-  user_id uuid primary key references auth.users(id) on delete cascade,
-  user_pat text not null
-);
 
 create table public.workflows (
   id uuid primary key default gen_random_uuid(),
@@ -33,14 +29,11 @@ $$;
 create trigger workflow_modified before update on public.workflows
   for each row execute function public.workflow_set_updated_at();
 
-alter table public.github_pat enable row level security;
 alter table public.workflows enable row level security;
-revoke all on public.github_pat, public.workflows from public, anon, authenticated;
-grant select, insert, update, delete on public.github_pat, public.workflows to authenticated;
+revoke all on public.workflows from public, anon, authenticated;
+grant select, insert, update, delete on public.workflows to authenticated;
 grant select on public.workflows to service_role;
 
-create policy personal_tokens on public.github_pat for all to authenticated
-  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 create policy personal_workflows on public.workflows for all to authenticated
   using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 

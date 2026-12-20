@@ -8,7 +8,7 @@ import { useNavigate } from "react-router-dom";
 
 const Login = () => {
   const navigate = useNavigate();
-  const { signInWithGitHub, isAuthenticated, isLoadingSession } = useSupabaseAuth();
+  const { signInWithGitHub, isAuthenticated, isLoadingSession, isSigningIn } = useSupabaseAuth();
 
   useEffect(() => {
     if (!isLoadingSession && isAuthenticated) {
@@ -33,12 +33,12 @@ const Login = () => {
           </div>
           <CardTitle className="text-2xl font-bold">n8nforGithub</CardTitle>
           <CardDescription>
-            Automate your GitHub workflows with visual automation builder
+            Sign in to build workflows and view saved runs.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <Button
-            onClick={handleGitHubSignIn}
+            disabled={isSigningIn} onClick={handleGitHubSignIn}
             className="w-full"
             size="lg"
           >
@@ -46,7 +46,7 @@ const Login = () => {
             Continue with GitHub
           </Button>
           <p className="text-sm text-muted-foreground text-center mt-4">
-            We'll redirect you to GitHub to complete authentication
+            Repository access is requested separately.
           </p>
         </CardContent>
       </Card>

@@ -178,7 +178,7 @@ export default function Demo() {
       <Playground kind={kind} key={kind + revision} />
       <footer className="mt-5 flex flex-wrap justify-between gap-3 text-sm text-muted-foreground">
         <span>{local ? 'GitHub responses are simulated locally. Each run gets a fresh queue.' : 'Run the local demo to verify signed events, queue processing and replay protection.'}</span>
-        <a className="text-primary hover:underline" href="https://github.com/sundaram2021/n8nforgithub#try-the-editor">Setup guide ↗</a>
+        <a className="text-primary hover:underline" href="https://github.com/sundaram2021/n8nforgithub#try-it-in-five-minutes">Setup guide ↗</a>
       </footer>
     </main>
   );

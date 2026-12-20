@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Search, GitBranch, Star, GitFork, Clock, ArrowRight } from "lucide-react";
@@ -9,11 +9,13 @@ import { useGitHubRepos } from "@/hooks/use-github-repos";
 import { useNavigate } from "react-router-dom";
 import Loading from "@/components/Loading";
 import { useSupabaseAuth } from "@/hooks/use-supabase-auth";
-import { supabase } from "@/lib/supabase-client";
-import { decryptToken } from "@/lib/crypto";
+import { backendOrigin } from "@/lib/settings";
+import { githubToken } from "@/lib/github-session";
+import { GitHubAccess } from "@/components/GitHubAccess";
 import { useToast } from "@/hooks/use-toast";
 
 const timeAgo = (dateString: string): string => {
+  if (!dateString) return "unknown";
   const now = new Date();
   const updated = new Date(dateString);
   const diffMs = now.getTime() - updated.getTime();
@@ -32,7 +34,8 @@ const RepositorySelect = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRepo, setSelectedRepo] = useState<string | null>(null);
   const { user, session } = useSupabaseAuth()
-  const { repositories, isLoading, error } = useGitHubRepos();
+  const [registering, setRegistering] = useState(false);
+  const { repositories, isLoading, error, connected, refetch } = useGitHubRepos(user?.id);
 
   const filteredRepos = repositories.filter(repo =>
     repo.fullName.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -41,89 +44,53 @@ const RepositorySelect = () => {
 
   const userId = user?.id;
 
-  const connectRepo = async (token?: string) => {
-    if (!selectedRepo) return;
-    if (!userId || !session?.access_token) {
-      throw new Error('User not authenticated');
-    }
-
+  const register = async () => {
+    if (!selectedRepo || registering || !session?.access_token || !userId) return;
     const [owner, repo] = selectedRepo.split("/");
-
-    if (!owner || !repo) {
-      throw new Error(`Invalid repository format: ${selectedRepo}. Expected format: owner/repo`);
-    }
-
-    console.log(`Connecting repository: ${owner}/${repo} for user: ${userId}`);
-
-    const response = await fetch(`${import.meta.env.VITE_BACKEND_URL}/register-webhook`, {
-      method: 'POST',
-      body: JSON.stringify({ userId, owner, repo, token }),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` }
-    });
-
-    console.log(`Backend response status: ${response.status}`);
-
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      console.error('Backend error response:', errorData);
-      throw new Error(errorData.message || `Failed to register webhook: ${response.status} ${response.statusText}`);
-    }
-
-    const result = await response.json();
-    console.log('Webhook registration result:', result);
-    return result;
-  };
-
-  const handleContinue = async () => {
-    if (!selectedRepo) return;
-
+    setRegistering(true);
     try {
-      const { data, error: fetchError } = await supabase
-        .from('github_pat')
-        .select('user_pat')
-        .eq('user_id', user?.id)
-        .single();
-
-      if (fetchError || !data) {
-        throw new Error('No GitHub token found. Please provide it on the dashboard.');
-      }
-
-      const token = await decryptToken(data.user_pat);
-
-      await connectRepo(token);
-      const [owner, repo] = selectedRepo.split("/");
-      navigate(`/workflow/${owner}/${repo}`);
-    } catch (error) {
-      console.error("Failed to connect repository:", error);
-
+      const response = await fetch(backendOrigin + '/register-webhook', {
+        method: 'POST',
+        body: JSON.stringify({ userId, owner, repo, token: githubToken(userId) }),
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        signal: AbortSignal.timeout(20000),
+        redirect: 'error',
+      });
+      if (!response.ok) throw new Error();
+      toast({ title: "Webhook connected", description: selectedRepo });
+      navigate('/workflow/' + selectedRepo);
+    } catch {
       toast({
         variant: "destructive",
-        title: "Error",
-        description: error.message,
+        title: "Webhook registration could not be confirmed",
+        description: "Check your backend, repository hooks and token's Webhooks write permission.",
       });
+    } finally {
+      setRegistering(false);
     }
   };
 
-  if (isLoading) {
-    return <Loading />
-  }
-
-  if (error) {
+  if (isLoading) return <Loading />;
+  if (!userId) return null;
+  if (!connected || error) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center px-4">
-        <div className="text-center max-w-md">
-          <p className="text-lg sm:text-xl font-semibold text-destructive mb-2">Error loading repositories</p>
-          <p className="text-sm sm:text-base text-muted-foreground mb-4">{error.message}</p>
-          <p className="text-xs sm:text-sm text-muted-foreground">
-            Please check your GitHub token and try again.
-          </p>
-        </div>
+      <div className="min-h-screen bg-background dark">
+        <Header />
+        <main className="mx-auto max-w-md px-4 py-12 space-y-4">
+          <h1 className="text-xl font-semibold">{error ? 'Unable to load repositories' : 'Connect a repository'}</h1>
+          {error && <p role="alert">{error.message}</p>}
+          <div className="flex flex-wrap gap-3 items-center">
+            <GitHubAccess userId={userId} />
+            {error && <Button onClick={() => refetch()}>Retry</Button>}
+            <Button variant="ghost" onClick={() => navigate('/dashboard')}>Back to workflows</Button>
+          </div>
+        </main>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-background dark pb-24">
+    <div className="min-h-screen bg-background dark pb-72 sm:pb-44">
       <Header />
 
       <main className="container mx-auto px-3 sm:px-4 py-4 sm:py-8">
@@ -131,18 +98,22 @@ const RepositorySelect = () => {
           <div className="text-center mb-6 sm:mb-8 px-2">
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold mb-2 sm:mb-4">Select Repository</h1>
             <p className="text-muted-foreground text-sm sm:text-base lg:text-lg">
-              Choose which repository you'd like to create workflows for
+              Select a repository to edit a workflow. Hook registration is optional.
             </p>
           </div>
 
-          {/* Search */}
+          <div className="flex flex-wrap justify-between items-center gap-2 mb-5">
+            <Button variant="ghost" onClick={() => navigate('/dashboard')}>Back to workflows</Button>
+            <GitHubAccess userId={userId} />
+          </div>
           <div className="mb-4 sm:mb-6">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground w-4 h-4 sm:w-5 sm:h-5" />
               <Input
                 placeholder="Search repositories..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => { setSearchTerm(e.target.value); setSelectedRepo(null); }}
+                aria-label="Search repositories" disabled={registering}
                 className="pl-10 sm:pl-12 h-10 sm:h-12 text-sm sm:text-base lg:text-lg text-white bg-[#161b22] border-[#30363d] rounded-md"
               />
             </div>
@@ -154,7 +125,16 @@ const RepositorySelect = () => {
               <Card
                 key={repo.id}
                 className={`cursor-pointer transition-all hover:shadow-md bg-card text-card-foreground ${selectedRepo === repo.fullName ? 'ring-2 ring-primary' : ''}`}
-                onClick={() => setSelectedRepo(repo.fullName)}
+                role="button"
+                aria-pressed={selectedRepo === repo.fullName}
+                tabIndex={0}
+                onClick={() => { if (!registering) setSelectedRepo(repo.fullName); }}
+                onKeyDown={event => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    if (!registering) setSelectedRepo(repo.fullName);
+                  }
+                }}
               >
                 <CardContent className="p-4 sm:p-6">
                   <div className="flex items-start justify-between gap-3">
@@ -164,11 +144,6 @@ const RepositorySelect = () => {
                         <h3 className="text-base sm:text-lg lg:text-xl font-semibold truncate">{repo.fullName}</h3>
                         {repo.isPrivate && (
                           <Badge variant="secondary" className="text-xs">Private</Badge>
-                        )}
-                        {!repo.hasWebhooks && (
-                          <Badge variant="outline" className="text-xs text-orange-600 border-orange-600">
-                            No Webhooks
-                          </Badge>
                         )}
                       </div>
 
@@ -227,16 +202,17 @@ const RepositorySelect = () => {
             <div className="fixed bottom-0 left-0 right-0 bg-background/95 backdrop-blur-sm border-t border-border py-4 px-4 sm:px-6 z-10">
               <div className="container mx-auto max-w-4xl flex flex-col sm:flex-row items-center justify-between gap-3">
                 <div className="text-center sm:text-left">
-                  <p className="text-xs sm:text-sm text-muted-foreground">Selected repository:</p>
-                  <p className="font-semibold text-sm sm:text-base truncate max-w-[250px] sm:max-w-none">{selectedRepo}</p>
+                  <p className="font-semibold text-sm break-all">{selectedRepo}</p>
+                  <p className="text-xs text-muted-foreground break-words max-w-md">
+                    Registration sends your token to {backendOrigin} to create or update this editor’s GitHub webhook.
+                    Open the editor directly to skip this step.
+                  </p>
                 </div>
-                <Button
-                  size="lg"
-                  onClick={handleContinue}
-                  className="w-full sm:w-auto text-sm sm:text-base"
-                >
-                  Continue
-                  <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 ml-2" />
+                <Button disabled={registering} variant="outline" className="w-full sm:w-auto" onClick={register}>
+                  {registering ? 'Registering…' : 'Register webhook'}
+                </Button>
+                <Button disabled={registering} className="w-full sm:w-auto" onClick={() => navigate('/workflow/' + selectedRepo)}>
+                  Open editor <ArrowRight className="w-4 h-4 ml-2" />
                 </Button>
               </div>
             </div>

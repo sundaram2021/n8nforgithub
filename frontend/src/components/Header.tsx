@@ -8,7 +8,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Github, LogOut, Settings, User } from "lucide-react";
+import { Github, LogOut, User } from "lucide-react";
 import { useSupabaseAuth } from "@/hooks/use-supabase-auth";
 
 export const Header = () => {
@@ -41,7 +41,7 @@ export const Header = () => {
         {/* User Menu */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" className="relative h-10 w-10 rounded-full">
+            <Button aria-label="Account menu" variant="ghost" className="relative h-10 w-10 rounded-full">
               <Avatar className="h-10 w-10">
                 {user.avatar ? (
                   <AvatarImage src={user.avatar} alt={user.name} />
@@ -63,7 +63,6 @@ export const Header = () => {
                 </p>
               </div>
             </DropdownMenuLabel>
-            <DropdownMenuSeparator />
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={handleLogout}>
               <LogOut className="mr-2 h-4 w-4" />

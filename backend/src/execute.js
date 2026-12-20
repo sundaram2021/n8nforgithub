@@ -101,10 +101,11 @@ async function commentOnce({ request, config, run, signal, checkpoint, current }
   if ((await account.json())?.id !== commentAuthorId) return fail('Comment author does not match the approved account');
   if (!await current()) return skip('Workflow changed during comment lookup');
   signal.throwIfAborted();
-  if (!checkpoint.reserveComment(marker)) {
+  if (!await checkpoint.reserveComment(marker)) {
     return { ...fail('Previous comment attempt unconfirmed. Check GitHub before intervening.'), retryable: true };
   }
   try {
+    signal.throwIfAborted();
     const created = await post(request, 'GitHub', url, token, { body }, signal);
     if (confirms(created)) return null;
     return { ...fail('GitHub did not confirm the approved comment'), retryable: true };
@@ -112,7 +113,7 @@ async function commentOnce({ request, config, run, signal, checkpoint, current }
     // Keep the reservation for ambiguous responses, including all 5xx errors.
     // Later attempts can still reconcile the marker through a read.
     if (error instanceof ProviderError && [400, 401, 403, 404, 422, 429].includes(error.status)) {
-      checkpoint.rejectComment(marker);
+      await checkpoint.rejectComment(marker);
     }
     throw error;
   }
@@ -121,9 +122,10 @@ async function commentOnce({ request, config, run, signal, checkpoint, current }
 export function createExecutor({ room, loadWorkflow, request = fetch }) {
   return async (run, checkpoint, config) => {
     const signal = AbortSignal.any([checkpoint.signal, AbortSignal.timeout(config.timeout ?? 30_000)]);
-    const assertCurrent = () => {
+    const assertCurrent = async () => {
       signal.throwIfAborted();
-      checkpoint.assertLease();
+      await checkpoint.assertLease();
+      signal.throwIfAborted();
     };
     let stage = 'Workflow lookup';
     try {
@@ -133,8 +135,8 @@ export function createExecutor({ room, loadWorkflow, request = fetch }) {
       run.workflowName = workflow.name;
       const graph = fingerprint(plan);
       if (run.graph && run.graph !== graph) return skip('Workflow changed since the first attempt');
-      if (!run.graph) checkpoint.pinGraph(graph);
-      assertCurrent();
+      if (!run.graph) await checkpoint.pinGraph(graph);
+      await assertCurrent();
 
       const current = async () => {
         const next = compile(await loadWorkflow(config.id, signal), run, config);
@@ -163,19 +165,19 @@ export function createExecutor({ room, loadWorkflow, request = fetch }) {
         } else if (type === 'agent') {
           stage = 'AI classification';
           if (!run.matched) {
-            assertCurrent();
+            await assertCurrent();
             const match = await classify(config, run.input, request, signal);
             if (match === null) return fail('Unusable AI result');
             if (!match) return skip('AI criterion did not match');
-            checkpoint.recordMatch();
+            await checkpoint.recordMatch();
           }
           detail = 'AI criterion matched';
         } else if (config.comment) {
           stage = 'GitHub comment';
-          assertCurrent();
+          await assertCurrent();
           const problem = await commentOnce({ request, config, run, signal, checkpoint, current });
           if (problem) return problem;
-          checkpoint.recordWrite(confirmed);
+          await checkpoint.recordWrite(confirmed);
           detail = confirmed;
         } else {
           // A paused or edited workflow must not write after a slow AI request.
@@ -186,14 +188,14 @@ export function createExecutor({ room, loadWorkflow, request = fetch }) {
             }
           }
           stage = 'GitHub labeling';
-          assertCurrent();
+          await assertCurrent();
           const labels = await post(request, 'GitHub',
             `https://api.github.com/repos/${config.repo}/issues/${run.number}/labels`,
             config.token, { labels: config.labels }, signal);
           if (!Array.isArray(labels) || !config.labels.every(name => labels.some(item => item?.name === name))) {
             return fail('GitHub did not confirm all labels');
           }
-          checkpoint.recordWrite();
+          await checkpoint.recordWrite();
           detail = `Labeled #${run.number}`;
         }
         emit('workflow_node_processed', { ...node, status: 'completed',

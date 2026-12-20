@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Github, Workflow, Zap, Shield, ArrowRight, GitBranch, GitPullRequest, Tag, ExternalLink } from "lucide-react";
+import { editorConfigured } from "@/lib/settings";
 import { useNavigate } from "react-router-dom";
 
 const Index = () => {
@@ -50,17 +51,17 @@ const Index = () => {
               <Github className="w-4 h-4 sm:w-5 sm:h-5 text-primary-foreground" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-base sm:text-lg lg:text-xl font-bold truncate">n8nforGithub</h1>
+              <h1 className="text-base sm:text-lg lg:text-xl font-bold truncate">n8n for GitHub</h1>
               <p className="text-[10px] sm:text-xs text-muted-foreground hidden xs:block">Automation Platform</p>
             </div>
           </div>
           <Button
-            onClick={() => navigate('/login')}
+            onClick={() => navigate(editorConfigured ? '/login' : '/demo')}
             size="sm"
             className="text-xs sm:text-sm h-8 sm:h-10 px-3 sm:px-4"
           >
             <Github className="w-3 h-3 sm:w-4 sm:h-4 mr-1 sm:mr-2" />
-            <span className="hidden xs:inline">Sign in with</span> GitHub
+            {editorConfigured ? 'Sign in with GitHub' : 'Open demo'}
           </Button>
         </div>
       </header>
@@ -82,16 +83,16 @@ const Index = () => {
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4 px-4">
             <Button
               size="lg"
-              onClick={() => navigate('/login')}
+              onClick={() => navigate(editorConfigured ? '/login' : '/demo')}
               className="w-full sm:w-auto text-sm sm:text-base h-11 sm:h-12"
             >
               <Github className="w-4 h-4 sm:w-5 sm:h-5 mr-2" />
-              Get Started with GitHub
+              {editorConfigured ? 'Sign in with GitHub' : 'Try the demo'}
               <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 ml-2" />
             </Button>
-            <Button variant="outline" size="lg" onClick={() => navigate('/demo')}
+            <Button variant="outline" size="lg" onClick={() => navigate(editorConfigured ? '/demo' : '/login')}
               className="w-full sm:w-auto text-sm sm:text-base h-11 sm:h-12">
-              Try without signing in
+              {editorConfigured ? 'Try without signing in' : 'Set up an editor'}
             </Button>
           </div>
         </div>
@@ -131,17 +132,17 @@ const Index = () => {
       {/* CTA Section */}
       <section className="py-12 sm:py-16 lg:py-20 px-3 sm:px-4 bg-background">
         <div className="container mx-auto text-center max-w-2xl">
-          <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold mb-4 sm:mb-6 px-2">Ready to Get Started?</h2>
+          <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold mb-4 sm:mb-6 px-2">Try a workflow on a sample event</h2>
           <p className="text-sm sm:text-base lg:text-xl text-muted-foreground mb-6 sm:mb-8 px-2 sm:px-4">
-            Connect your GitHub account and start automating your workflows in minutes.
+            See how an issue title changes the outcome. No GitHub writes or account required.
           </p>
           <Button
             size="lg"
-            onClick={() => navigate('/login')}
-            className="w-full sm:w-auto text-sm sm:text-base h-11 sm:h-12 mx-4"
+            onClick={() => navigate('/demo')}
+            className="w-full sm:w-auto text-sm sm:text-base h-11 sm:h-12"
           >
             <Github className="w-4 h-4 sm:w-5 sm:h-5 mr-2" />
-            Start Building Workflows
+            Open demo
             <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 ml-2" />
           </Button>
         </div>

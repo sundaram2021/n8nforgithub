@@ -24,7 +24,7 @@ export const TriggerSection = ({
     setSelectedTrigger,
     selectedTrigger // Added this prop
 }: TriggerSectionProps) => {
-    console.log("onDragStart", onDragStart)
+
     return (
         <div className="mb-6">
             <h3 className="text-sm font-medium text-sidebar-foreground/70 mb-3 uppercase tracking-wide">

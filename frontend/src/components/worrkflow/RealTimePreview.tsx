@@ -17,6 +17,7 @@ export default function RealTimePreview({
     currentWorkflow
 }: RealTimePreviewProps) {
     const {
+        isConnected,
         activeEvent,
         actionResult,
         processingNodes,
@@ -35,6 +36,18 @@ export default function RealTimePreview({
                     <p className="text-muted-foreground text-center py-4">
                         Start the preview to see incoming GitHub events.
                     </p>
+                </CardContent>
+            </Card>
+        );
+    }
+
+    if (!isConnected) {
+        return (
+            <Card className="h-full">
+                <CardHeader><CardTitle>Live preview offline</CardTitle></CardHeader>
+                <CardContent role="status">
+                    Check your connection and sign-in. Reopen the preview after reconnecting.
+                    Use Runs to check server activity.
                 </CardContent>
             </Card>
         );

@@ -1,65 +1,58 @@
 # n8n for GitHub
 
-Build a visual workflow for a GitHub repository, inspect incoming events and run actions from the editor. When a new issue or pull request arrives, the server can run several saved workflows, check their conditions and apply approved labels or post a fixed acknowledgement while the editor is closed.
+[![CI](https://github.com/sundaram2021/n8nforgithub/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sundaram2021/n8nforgithub/actions/workflows/ci.yml)
 
-[Watch the original demo](https://www.loom.com/share/7acc117d8e17463aa852456caaf89ece) · [Editor setup](frontend/README.md) · [Webhook and automation setup](backend/README.md)
+Route new GitHub issues and pull requests with a visual workflow. Connect a trigger, filter reports by title, label or base branch, then apply labels or post an approved reply. See which conditions matched and follow each delivery through retries and restarts.
 
-## Try the editor
+[Try a sample workflow](https://n8nforgithub.vercel.app/demo) · [Editor guide](frontend/README.md) · [Server guide](backend/README.md) · [Original walkthrough](https://www.loom.com/share/7acc117d8e17463aa852456caaf89ece)
 
-[Open the interactive demo](https://n8nforgithub.vercel.app/demo) and click **Run example**. Change the title to `Question about themes` and run again. The first report gets a simulated `triage` label. The second skips the action. Switch to **Auto-reply** and edit the approved text to see how the worker handles a policy mismatch.
+## Try it in five minutes
 
-The hosted demo runs entirely in your browser. To run the same examples through the actual HTTP webhook handler and SQLite worker, use Node.js 24.24 or newer. From the repository root, run
+Open the [browser demo](https://n8nforgithub.vercel.app/demo) and click **Run example**. Change the title to `Question about themes`. Run it again to see why the worker skipped the action. Switch to **Auto-reply** and change the approved text to see a reply blocked by policy. The hosted examples run entirely in your browser.
+
+For a live local test of the HTTP webhook handler and SQLite worker, use Node.js 24.24 or newer and npm.
 
 ```sh
+git clone https://github.com/sundaram2021/n8nforgithub.git
+cd n8nforgithub
 npm --prefix backend ci
 npm --prefix frontend ci
 npm --prefix frontend run demo
 ```
 
-Open [the local demo](http://127.0.0.1:5050/demo). Each click signs a sample issue or pull request, submits it over loopback, processes the saved graph in a fresh in-memory queue and resends the same delivery to check duplicate protection. A local adapter simulates GitHub responses. You need no GitHub account, Supabase project, API key or environment file. Stop with Ctrl+C.
+Visit [127.0.0.1:5050/demo](http://127.0.0.1:5050/demo). Each run signs a sample delivery, processes it through an isolated in-memory queue, then replays it to test duplicate protection. A local adapter simulates GitHub. No accounts, secrets or writes to GitHub are needed. Stop with Ctrl+C.
 
-## What runs automatically?
+## Choose how a workflow runs
 
-| Mode | What happens | Where to control it |
+| Mode | How to start | Effect |
 | --- | --- | --- |
-| Live preview | Signed GitHub events appear in the editor for the selected repository and trigger. | **Start Preview** and **Stop Preview** |
-| Manual actions | A button in an action card sends a real request to GitHub, such as adding a label or leaving a comment. | **Run on GitHub** |
-| Automatic triage | Workers check conditions, optionally call a classifier and apply up to 20 approved labels or one approved comment per workflow. | Server configuration. Disabled by default. |
+| Preview | Register a webhook, save a workflow and select **Start Preview** | Inspect matching incoming events over an authenticated Socket.IO connection. |
+| Manual action | Connect a tab-only token in the editor, choose an action and confirm **Run on GitHub** | Change the selected repository using the token’s permissions. |
+| Automatic triage | An operator approves a specific workflow and repository in the [server configuration](backend/README.md#run-automatic-issue-triage) | The worker evaluates new issues or pull requests even when the editor is closed. Writes and inference are disabled by default. |
 
-Use **Pause** and **Resume** on the dashboard to control each workflow independently. Closing the editor or stopping the preview leaves server automation active. Clear both `WORKFLOW_RULES` and `ISSUE_LABEL_WORKFLOW_ID` and restart all workers to disable automatic actions.
+An automatic workflow follows one path. It can evaluate up to eight conditions, optionally check an approved AI instruction and apply up to 20 labels or one fixed comment. Other actions remain manual. The dashboard supports **Pause**, **Resume**, duplication and deletion. Stopping a preview or disconnecting a personal token leaves server rules active.
 
-## Test locally without credentials
+## Connect your own repository
 
-Use Node.js 24.24 or newer and npm. From the repository root, install each package separately.
-
-```sh
-(cd backend && npm ci && npm test)
-(cd frontend && npm ci && node --test test/*.mjs && npm run build)
-```
-
-The [backend tests](backend/test) use actual local HTTP and Socket.IO connections, signed fixtures, temporary SQLite files and mocked provider responses. They cover concurrent workers, recovery after a crash, duplicate deliveries, label approvals, owner permissions and AI decisions. The editor tests compile the starter templates with the backend validator. No test modifies a GitHub repository.
-
-## Connect a test repository
-
-1. **Prepare Supabase.** Enable GitHub sign-in, allow the editor's `/dashboard` redirect and use [schema.sql](backend/schema.sql) for a new project. It creates user-owned `workflows` and `github_pat` tables with row-level security. Existing installations should compare their schema first.
-2. **Configure the two services.** Copy [the backend example](backend/.env.example) to `backend/.env` and [the frontend example](frontend/.env.example) to `frontend/.env.local`. Both must refer to the same Supabase project. See the linked setup guides for the variables.
-3. **Run the services.** Use the two terminal commands below. The editor listens on port 8080 and the backend on 5000 by default. GitHub needs an HTTPS route to the backend's webhook endpoint.
-4. **Create a workflow.** Sign in, provide a token scoped to a disposable repository and select the repo. Connecting it registers a webhook. Drag **Issues** and **Add Label** onto the canvas, connect them, name the workflow and save.
-5. **Choose how to run it.** Start a preview to watch incoming events. For unattended labeling, follow [the opt-in rule setup](backend/README.md#run-automatic-issue-triage).
+1. **Prepare Supabase.** Enable GitHub sign-in and allow the editor’s `/dashboard` redirect. For a fresh project, run [schema.sql](backend/schema.sql) to create the owner-protected `workflows` table. See [upgrading](#upgrading-an-existing-installation) for existing projects.
+2. **Configure both services.** Copy [backend/.env.example](backend/.env.example) to `backend/.env` and [frontend/.env.example](frontend/.env.example) to `frontend/.env.local`. Use one Supabase project. The browser needs its public key and the two service origins. Store the backend read credential and random webhook master secret only on the server.
+3. **Start each service** in a separate terminal using the commands below. GitHub needs an HTTPS path to your backend, including during local development. Use that public origin as `BACKEND_URL`. Local browsers can reach the backend directly over loopback.
+4. **Connect a test repository.** Sign in, choose **Create Workflow** and enter a short-lived fine-grained token for that repository. **Open editor** skips registration. **Register webhook** creates or updates the callback and requires Webhooks write access. See [token permissions](frontend/README.md#repository-access).
+5. **Try a template.** Choose **Bug or regression**, give the workflow a name and save. Start preview and open a test issue. Before enabling automatic actions, check the delivery and review the approved labels or comment with the repository owner.
 
 ```sh
-cd backend && npm start
+npm --prefix backend start
 ```
 
 ```sh
-cd frontend && npm run dev
+npm --prefix frontend run dev
 ```
 
-## Try two workflows on one repository
+The editor defaults to [localhost:8080](http://localhost:8080) and the backend to [localhost:5000](http://localhost:5000). The editor uses React Flow and Supabase. The Express API verifies signatures, checks workflow ownership and queues eligible deliveries. Workers reread the saved graph and enforce server policy before writing.
 
-1. Choose **Bug or regression** on an empty canvas. The Issues trigger uses **Any condition**. A title containing either word passes. Save this workflow and approve the `triage` label on the server.
-2. Create a second workflow from **Bug reports**. Keep **Title starts with [bug]**, save it and approve the labels `bug` and `backend`.
-3. Add both saved IDs to [`WORKFLOW_RULES`](backend/README.md#approve-multiple-workflows) with their repository, owner and token references. Create the three labels in the test repository before starting the backend.
+### Example with two workflows
+
+Save **Bug or regression** with the `triage` label approved on the server. In the same repository, save **Bug reports** with `bug` and `backend` approved. Create those labels in the repository and configure both workflow IDs under [WORKFLOW_RULES](backend/README.md#approve-multiple-workflows).
 
 | New issue title | Labels added |
 | --- | --- |
@@ -67,19 +60,34 @@ cd frontend && npm run dev
 | `Regression in the editor` | `triage` |
 | `Question about themes` | None |
 
-Open **Runs** from the dashboard or editor to see the approved action, AI permission, the latest attempts and reasons for skipped items. A signed delivery is saved for every eligible workflow together. Each workflow has its own [retry history](backend/README.md#delivery-history-and-retries). Retrying one leaves the others alone.
+Open **Runs** to inspect the approved policy, outcomes and [retry history](backend/README.md#delivery-history-and-retries) for each workflow. For automatic replies, approve the [exact text, author and permitted senders](backend/README.md#approve-comments). After an uncertain comment response the worker checks for an existing reply before considering further action.
 
-### Acknowledge a bug report
+Optional classification can use a [local or compatible service](backend/README.md#local-or-custom-inference) or [OpenAI](backend/README.md#opt-in-to-openai). The provider receives the instruction, title and up to 4,000 body characters by default. Set `AI_MATCH_BODY_LIMIT=0` to omit the body. Private and internal repositories require explicit permission. Invalid or missing decisions block the write.
 
-Choose **Acknowledge bug reports**. The Add Comment node holds an exact reply. A server operator must approve the same text, author account and permitted senders in [the comment rule](backend/README.md#approve-comments). The worker checks for a previous reply before writing. Retries after an ambiguous response check GitHub without blindly posting again.
+## Deployment checklist
 
-### Optional AI check
+- Deploy the frontend build and backend from the same revision. Serve `frontend/dist` over HTTPS with an SPA fallback and proxy WebSocket upgrades to a long-running Node process. Keep credentials and request bodies out of logs. Apply request and connection limits at the reverse proxy.
+- Set `NODE_ENV=production`, exact HTTPS `EDITOR_ORIGINS`, `BACKEND_URL` and `SUPABASE_URL`, a server-only `SUPABASE_KEY` and a random `WEBHOOK_SECRET` of at least 32 characters. Generate the master secret with `openssl rand -hex 32`. Use a separate GitHub credential per approved repository. Never put these secrets in `VITE_*` variables.
+- Use `GET /healthz` for process liveness and `GET /readyz` for Supabase workflow storage and configured queue availability. Readiness probes share results for five seconds. A successful probe does not verify GitHub permissions, live delivery or inference.
+- Start on persistent local SQLite storage or use `WORKFLOW_POSTGRES_URL` for a shared queue. Back up the database and test a restore. Monitor failed deliveries and queue limits. Use the [worker guide](backend/README.md#workers-and-storage) before adding replicas. Multi-host preview requires `WORKFLOW_PG_PREVIEW=true`, a direct PostgreSQL connection and sticky Socket.IO polling sessions. Preview events are transient.
+- Test an approved workflow on a disposable repository. Verify a matching event, a skip, duplicate delivery and a pause before enabling other rules. To stop automatic writes, clear both `WORKFLOW_RULES` and `ISSUE_LABEL_WORKFLOW_ID` and restart all workers. Requests already submitted can finish.
 
-Choose **AI issue triage** to require a match after the filters pass. The operator must approve the instruction and allowed actors. Use [a local model or compatible provider](backend/README.md#local-or-custom-inference) or [OpenAI](backend/README.md#opt-in-to-openai). The model receives the approved instruction, title and up to 4,000 body characters. Set `AI_MATCH_BODY_LIMIT=0` to send only the title with the instruction. Private and internal repositories require a separate opt-in. The model cannot select labels. A missing or invalid decision blocks the write.
+### Upgrading an existing installation
 
-## Deployment notes
+1. Plan a maintenance window, pause automations and back up the workflow and queue databases. Stop older workers before upgrading. Keep the same SQLite file when upgrading in place. Switching to a new PostgreSQL store requires a separate cutover. Drain pending work first.
+2. Revoke any GitHub tokens saved by the previous browser-encryption flow. The old key was visible to browsers. Remove `VITE_ENCRYPTION_KEY` and run [retire-pat-storage.sql](backend/retire-pat-storage.sql) as the table owner. It revokes client access and preserves existing rows. Review backup retention and dispose of legacy data under your own retention policy.
+3. Deploy both services. Re-register each repository from the owning account. The API updates matching legacy callbacks at the same backend origin and derives a signing secret per owner and numeric repository ID. Production rejects old shared-secret URLs. Repeat registration after rotating the master secret. Remove obsolete callbacks if the backend origin changed.
+4. Check `/readyz`, verify a signed delivery, then resume approved workflows. If recovery is necessary, restore a consistent database backup and compatible service pair before re-enabling traffic.
 
-- Deploy the editor and backend together. Stop the previous backend before upgrading. The first startup migrates the existing SQLite queue. Keep the file on persistent local storage.
-- Start with one HTTP process and `WORKFLOW_CONCURRENCY=2`. Workers on the same host can share the database. Live preview uses process-local Socket.IO connections. Read [worker recovery and storage](backend/README.md#workers-and-storage) before adding processes.
-- Approve up to 100 workflows. Each linear issue or pull request graph ends in either a label or a comment action. Other actions remain manual. Existing single-workflow settings still work.
-- Webhook registration, preview and history require a Supabase session. Keep API keys, server credentials and webhook secrets out of browser settings. The editor handles a personal access token in the browser, so use a trusted deployment with a scoped token.
+## Testing and contributing
+
+After installing both packages, run the checks from the repository root.
+
+```sh
+npm --prefix backend test
+(cd frontend && node --test test/*.mjs && npm run lint && ./node_modules/.bin/tsc -p tsconfig.app.json --noEmit && npm run build)
+```
+
+The suites exercise signed HTTP requests, Socket.IO authentication, queue recovery, rule validation, tab-only access and demo parity. The [backend guide](backend/README.md#tests) covers isolated PostgreSQL tests. The [browser walkthrough](frontend/README.md#browser-test) uses intercepted requests and fixture identities. Live GitHub and Supabase setup needs its own deployment smoke test.
+
+For a contribution, describe the user-visible behavior, include a regression test and update the guide for any new setting. Use synthetic fixtures. Keep tokens, personal event payloads and database files out of commits and public issues.

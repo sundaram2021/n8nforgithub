@@ -110,17 +110,12 @@ export const useWorkflowHeader = (
         description: 'Workflow saved successfully!'
       });
       setIsEditingName(false); // Exit edit mode after saving
-    } catch (error) {
-      console.error("Failed to save workflow:", error);
-
-      // Handle specific error cases
-      if (error instanceof Error) {
-          toast({
-                variant: 'destructive',
-                title: 'Error',
-                description: `Failed to save workflow: ${error.message}`
-              });
-      } 
+    } catch {
+      toast({
+        variant: 'destructive',
+        title: 'Workflow could not be saved',
+        description: 'Check your sign-in and connection, then try again.'
+      });
     } finally {
       setIsSaving(false);
     }

@@ -1,8 +1,8 @@
 # n8nforgithub backend
 
-The Express server verifies GitHub webhooks, shows incoming events to signed-in editors, and runs approved issue and pull request labeling and comment workflows. A SQLite queue keeps accepted deliveries across restarts. **Automatic writes and model requests are off by default.**
+The Express server verifies GitHub webhooks, shows incoming events to signed-in editors, and runs approved issue and pull request labeling and comment workflows. Choose SQLite for a single host or PostgreSQL for shared workers and live preview across hosts. Both queues keep accepted deliveries across restarts. **Automatic writes and model requests are off by default.**
 
-[Operator setup](#start-the-server) · [Multiple workflows](#approve-multiple-workflows) · [Local inference](#local-or-custom-inference) · [Runs and retries](#delivery-history-and-retries)
+[Operator setup](#start-the-server) · [Multiple workflows](#approve-multiple-workflows) · [Local inference](#local-or-custom-inference) · [Runs and retries](#delivery-history-and-retries) · [Deployment](#workers-and-storage) · [Testing](#tests)
 
 ## Start the server
 
@@ -15,22 +15,33 @@ npm test
 cp -n .env.example .env
 ```
 
-For a fresh Supabase project, [schema.sql](schema.sql) creates the editor tables and ownership policies. Configure the backend environment or edit the ignored `backend/.env`. Use `npm start` for development and `node src/index.js` to start without file watching.
+For a fresh Supabase project, [schema.sql](schema.sql) creates the editor tables and ownership policies. Configure the backend environment or edit the ignored `backend/.env`. Run `npm run dev` to watch for changes or `npm start` for a normal server.
+
+For deployments, set `NODE_ENV=production` and the required origins and secrets below. Serve HTTPS through a reverse proxy that supports WebSocket upgrades. A missing origin allowlist, insecure service URL or missing credential prevents startup. The browser must only receive the public Supabase configuration. Keep all keys in the backend environment.
 
 | Variable | Purpose |
 | --- | --- |
-| `SUPABASE_URL` | Supabase project used by the editor |
+| `SUPABASE_URL` | HTTPS origin of the Supabase project used by the editor |
+| `EDITOR_ORIGINS` | Comma-separated list of exact editor HTTPS origins, such as `https://editor.example.org`. Loopback HTTP is available in development. |
 | `SUPABASE_KEY` | Server credential with read access to approved `workflows` rows |
 | `BACKEND_URL` | Externally reachable HTTPS origin without a trailing slash |
-| `WEBHOOK_SECRET` | Random signing secret shared with GitHub |
+| `WEBHOOK_SECRET` | Server-only master secret. Generate with `openssl rand -hex 32`. Production requires at least 32 characters. |
+| `HOST` | Bind address, defaults to `127.0.0.1` in development and `0.0.0.0` in production |
 | `PORT` | HTTP port, defaults to `5000` |
 | `WORKFLOW_DB_PATH` | Persistent local SQLite file, defaults to `./data/workflows.sqlite` |
+| `WORKFLOW_POSTGRES_URL` | Optional PostgreSQL URL. When set, supersedes `WORKFLOW_DB_PATH`. |
+| `WORKFLOW_PG_PREVIEW` | Set to `true` for encrypted live preview across PostgreSQL hosts. Defaults to `false`. |
 | `WORKFLOW_CONCURRENCY` | Parallel runs per process, 1–16, defaults to 2 |
+| `WORKFLOW_MAX_PENDING` | Shared limit on queued, retrying and running jobs, 1–1,000,000, defaults to 10,000 |
+
+Use `GET /healthz` for liveness and `GET /readyz` for traffic routing. Readiness checks Supabase access, the configured queue and any enabled preview subscription. Probes share a result for up to five seconds. A `503` means the server cannot serve requests reliably. Send `SIGTERM` to close connections and drain active attempts. The process gives shutdown up to 30 seconds.
+
+**Upgrading an existing editor?** Revoke legacy personal access tokens in GitHub, deploy the new editor and follow [retire-pat-storage.sql](retire-pat-storage.sql) to remove browser access to previously stored tokens. Re-register each repository in the editor to migrate the webhook before routing production traffic. Re-registration also refreshes the webhook after you rotate `WEBHOOK_SECRET` on all instances.
 
 ## Run automatic issue triage
 
 1. Create the labels you want to apply in a test repository. In the editor, connect **Issues → Add Label** or **Pull Request → Add Label**, then save. Copy the workflow ID from the saved workflow URL.
-2. Check the repository's webhook settings. It should send JSON for issues and pull requests to `https://your-host/webhooks/<supabase-user-id>` using `WEBHOOK_SECRET`. The editor can register it through `POST /register-webhook` with `userId`, `owner`, `repo` and a token with webhook administration permission. This route requires the matching Supabase session as a bearer token.
+2. Register the webhook from the editor with a token that can administer repository webhooks. The editor calls `POST /register-webhook` with `userId`, `owner`, `repo`, `token` and a matching Supabase bearer session. Check that GitHub sends JSON to `https://your-host/webhooks/<supabase-user-id>/<repository-id>`. The backend derives a separate signing secret for each user and repository. The old user-only URL accepts the shared secret only outside production.
 3. Choose **either** the multiple workflow format or the single workflow variables below. Restart the backend and open a new issue or pull request.
 4. Open **Runs** in the editor. `202 Workflow queued` confirms storage. Completion means GitHub confirmed every approved label or the approved comment. Closing preview leaves background execution active.
 
@@ -68,7 +79,7 @@ WORKFLOW_RULES='[{"id":"flow-c","ownerId":"user-id","repo":"octocat/example","re
 
 Comment text is static, with 1–1,000 characters. Mentions, HTML comment markers, surrounding whitespace and control characters other than newlines are rejected. No issue text or model output is interpolated. The worker verifies the authenticated account before submission and rechecks the workflow after reading past comments.
 
-Each post includes a hidden marker derived from workflow ID, repository ID and item number. Only an exact response from the approved account confirms a write. The worker reads up to ten pages of 100 comments and stops if a complete scan would exceed that limit. It reserves the marker in SQLite before posting. A timeout or uncertain response leaves that reservation in place. Later attempts can confirm an existing comment without submitting it again. Explicit rejections such as a rate limit can release the reservation. A crash between reservation and submission can therefore require a human to check GitHub and handle a missed reply. Keep workers on the same SQLite file. A separate installation cannot coordinate the same write.
+Each post includes a hidden marker derived from workflow ID, repository ID and item number. Only an exact response from the approved account confirms a write. The worker reads up to ten pages of 100 comments and stops if a complete scan would exceed that limit. It reserves the marker in the shared queue before posting. A timeout or uncertain response leaves that reservation in place. Later attempts can confirm an existing comment without submitting it again. Explicit rejections such as a rate limit can release the reservation. A crash between reservation and submission can therefore require a human to check GitHub and handle a missed reply. Keep every worker on the same queue so it can see existing reservations.
 
 ### Single workflow variables
 
@@ -129,7 +140,7 @@ The worker appends `/chat/completions` to the base URL. Configure `AI_MATCH_API_
 
 ## Delivery history and retries
 
-The endpoint accepts uncompressed JSON up to 1 MB and verifies the original bytes. It rejects malformed deliveries and signatures. Each eligible delivery is deduplicated by delivery ID and by identical signed payload within the workflow and owner scope. If storage fails, the server returns `503`. Redeliver from GitHub after restoring storage.
+The endpoint accepts uncompressed JSON up to 1 MB and verifies the original bytes. It rejects malformed deliveries and signatures. Each eligible delivery is deduplicated by delivery ID and by identical signed payload within the workflow and owner scope. If storage fails or a delivery would exceed `WORKFLOW_MAX_PENDING`, the server rolls back the entire batch and returns `503`. Already committed duplicates still receive `200` at capacity. After restoring service or draining the backlog, redeliver failed requests from GitHub.
 
 | Status | Meaning |
 | --- | --- |
@@ -150,14 +161,48 @@ Both routes require `Authorization: Bearer <Supabase access token>` and verify c
 
 ## Workers and storage
 
-Use a persistent **local** SQLite volume. Several processes on the same host can share the file. Give each process a distinct HTTP port and identical rules, secrets and database path. Prefer one HTTP server with `WORKFLOW_CONCURRENCY` for live preview because Socket.IO rooms are local to the receiving process. The Runs endpoint reads shared history in either deployment.
+Run the same release with identical rules, credentials and limits on all hosts. Each server polls for work and processes at most `WORKFLOW_CONCURRENCY` concurrent runs. The Runs panel reads durable history from the shared queue, even when a different host receives a delivery.
 
-Stop older backend versions before upgrading. The first startup adds lease and confirmation columns to the existing database without replacing stored jobs. Workers claim runs atomically, renew 45-second leases every 15 seconds, and reject stale checkpoint updates. An expired lease allows another worker to recover the run. A confirmed GitHub write survives interruption before final status publication. If the process dies after GitHub accepts a label request but before the confirmation checkpoint, the next attempt can repeat the label request. Adding labels is idempotent while those labels remain applied.
+### SQLite on one host
 
-The database stores item fields for pending work. It clears input on confirmation, skip or final manual failure. Eligible failed inputs expire after 24 hours. History, duplicate protection and comment reservations expire after 30 days. Cleanup runs while the worker is active. Protect SQLite files, journal files and backups as private data.
+Leave `WORKFLOW_POSTGRES_URL` empty. Mount `WORKFLOW_DB_PATH` on persistent local storage. Multiple processes can share the file on the same machine using separate HTTP ports. Keep the database, WAL files and backups private. Stop older versions before upgrading. The first startup migrates existing jobs in place.
+
+### PostgreSQL across hosts
+
+Create a dedicated database and a non-superuser role with permission to connect and create its own schema. Use a direct PostgreSQL connection. Configure the same URL on all servers, percent-encoding credentials that contain special characters.
+
+```dotenv
+WORKFLOW_POSTGRES_URL=postgresql://worker:password@db.example.org/triage?sslmode=verify-full
+WORKFLOW_CONCURRENCY=2
+WORKFLOW_MAX_PENDING=10000
+```
+
+The first process creates the private `workflow_queue` schema, tables and indexes. Remote connections require verified TLS. For a private certificate authority, configure `NODE_EXTRA_CA_CERTS`. Only loopback supports `sslmode=disable`. The URL accepts only the optional `sslmode` parameter. A server that cannot initialize PostgreSQL fails startup without switching to local storage.
+
+Each instance uses up to `WORKFLOW_CONCURRENCY + 2` PostgreSQL connections, plus one when shared preview is enabled. Leave capacity for migrations, monitoring and administrative access. Workers use database time and row locks with `SKIP LOCKED` to prevent two processes claiming the same job. Configure a persistent, backed-up primary and test restores before enabling writes.
+
+**Switching stores** starts a separate history and duplicate ledger. To switch safely, pause incoming webhook deliveries, drain the old queue, review ambiguous comment submissions, then stop every old worker. Back up the queue and bring the new instances online together. Re-enable deliveries and redeliver only events that were never accepted. There is no automatic transfer between stores.
+
+### Live preview across hosts
+
+By default, Socket.IO events stay on the server that receives them. To relay previews and workflow progress between hosts, set `WORKFLOW_PG_PREVIEW=true` on each instance. Use the same `WEBHOOK_SECRET` of at least 32 characters and a PostgreSQL endpoint supporting session-level `LISTEN`. Configure sticky routing for Socket.IO polling. Preview also works without any approved automatic actions.
+
+PostgreSQL notifications carry opaque references. The relay stores encrypted events in an unlogged table and ignores them after 30 seconds. Active hosts clean up expired entries every ten seconds. Live events may be dropped during reconnects or overload. The Runs panel is the durable record of workflow progress.
+
+### Recovery and retention
+
+- Workers renew 45-second leases every 15 seconds. A replacement worker can recover an expired lease. Late results from the old owner cannot overwrite current state.
+- A confirmed GitHub write survives interruption before final status publication. A crash after GitHub accepts a label and before the confirmation checkpoint may repeat the label request. Adding the same labels is idempotent while they remain applied. Comments use a separate [reservation and verification step](#approve-comments).
+- Pending inputs contain selected issue or pull request fields. Confirmation, skip or final manual failure clears the input. Queued work and failed inputs expire after 24 hours. History, duplicate protection and comment reservations expire after 30 days. Cleanup runs while workers are active. Restrict access to files, database roles and backups.
 
 ## Tests
 
-[The local demo](../README.md#try-the-editor) starts a separate, loopback-only entry point with no production credentials. It uses signed requests to the same backend and checks duplicate delivery handling. The normal server never installs demo routes.
+Run `npm test` from `backend`. The suite uses local HTTP and Socket.IO servers, a loopback chat fixture, independent worker processes, temporary SQLite files and simulated provider failures. GitHub and Supabase calls use test doubles. [The local demo](../README.md#try-it-in-five-minutes) runs signed requests through the backend without production credentials.
 
-Run `npm test` in `backend`. Tests use local HTTP and Socket.IO servers, a loopback chat fixture, multiple worker processes, temporary SQLite files, crash recovery and simulated provider failures. GitHub and Supabase requests are mocked. No production credential is required.
+The PostgreSQL integration tests require an **empty, disposable test database**. They create queue tables, manipulate test leases and disconnect the test listeners to exercise automatic recovery. Keep the test URL separate from production.
+
+```sh
+WORKFLOW_TEST_POSTGRES='postgresql://tester:password@127.0.0.1/triage_test?sslmode=disable' npm test
+```
+
+With this variable unset, only PostgreSQL integration cases are skipped. CI runs them against a PostgreSQL service.

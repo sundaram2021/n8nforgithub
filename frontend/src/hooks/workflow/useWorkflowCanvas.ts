@@ -186,7 +186,7 @@ export const useWorkflowCanvas = (
       setEdges(edgeElements.map(convertToReactFlowEdge));
     }
   }
-}, [currentWorkflow?.id]); 
+}, [currentWorkflow?.id, currentWorkflow?.elements, setEdges, setNodes]);
 
   // Sync with Redux when nodes or edges change
   useEffect(() => {

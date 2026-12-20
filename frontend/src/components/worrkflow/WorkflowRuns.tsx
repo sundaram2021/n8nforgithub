@@ -3,6 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { History, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import { backendOrigin } from '@/lib/settings';
 import { supabase } from '@/lib/supabase-client';
 import type { WorkflowSchema } from './types';
 
@@ -28,14 +29,14 @@ interface Run {
 async function request(workflow: RunOwner, runId?: string, signal?: AbortSignal) {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session || session.user.id !== workflow.user_id) throw new Error('Session expired');
-  const base = import.meta.env.VITE_BACKEND_URL.replace(/\/$/, '');
   const path = `/workflows/${encodeURIComponent(workflow.id)}/runs`;
   const action = runId ? `/${encodeURIComponent(runId)}/retry` : '';
-  const response = await fetch(base + path + action, {
+  const response = await fetch(backendOrigin + path + action, {
     method: runId ? 'POST' : 'GET',
     headers: { Authorization: `Bearer ${session.access_token}` },
     cache: 'no-store',
-    signal,
+    redirect: 'error',
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
   });
   if (!response.ok) throw new Error('Workflow run request failed');
   return response;

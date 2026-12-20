@@ -1,27 +1,66 @@
 import express from 'express';
 import http from 'node:http';
 import cors from 'cors';
+import { originPolicy } from './settings.js';
 import { initSocket } from './socket.js';
 import { createWebhookHandler } from './webhook.js';
 import { workflowRules } from './config.js';
 import { createQueue } from './queue.js';
+import { createPostgresQueue } from './postgres-queue.js';
 import { createExecutor, notifyResult } from './execute.js';
 
-export function createBackend({ env, registerWebhook, resolveUser, loadWorkflow, request, now }) {
+export function createBackend({ env, registerWebhook, resolveUser, loadWorkflow, checkStorage, request, now }) {
   const app = express();
   const server = http.createServer(app);
-  const io = initSocket(server, resolveUser);
-  const room = userId => io.to(userId);
+  const allowed = originPolicy(env);
+  const io = initSocket(server, resolveUser, allowed);
+  server.requestTimeout = 20000;
+  server.headersTimeout = 10000;
+  let closing;
+  const local = (userId, event, payload) => io.to(userId).emit(event, payload);
+  const room = userId => ({
+    emit(event, payload) {
+      local(userId, event, payload);
+      queue?.publish?.(userId, event, payload);
+    },
+  });
+  const sharePreview = env.WORKFLOW_PG_PREVIEW === 'true';
+  if (sharePreview && !env.WORKFLOW_POSTGRES_URL) {
+    throw new Error('WORKFLOW_PG_PREVIEW requires WORKFLOW_POSTGRES_URL');
+  }
   const rules = workflowRules(env);
   const approved = new Map(rules.map(rule => [rule.id, rule]));
-  const queue = rules.length ? createQueue({
+  const queueFactory = env.WORKFLOW_POSTGRES_URL ? createPostgresQueue : createQueue;
+  const queue = rules.length || sharePreview ? queueFactory({
+    preview: sharePreview ? { secret: env.WEBHOOK_SECRET, emit: local } : undefined,
+    connectionString: env.WORKFLOW_POSTGRES_URL,
+    maxPending: Number(env.WORKFLOW_MAX_PENDING || 10_000),
     path: env.WORKFLOW_DB_PATH || './data/workflows.sqlite', rules, now,
     concurrency: Number(env.WORKFLOW_CONCURRENCY || 2),
     execute: createExecutor({ room, loadWorkflow, request }),
     notify: notifyResult(room),
   }) : null;
 
-  app.use(cors({ origin: '*' }));
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    if (closing) return res.sendStatus(503);
+    if (!allowed(req.get('origin'))) return res.sendStatus(403);
+    next();
+  });
+  app.use(cors({ origin: true, methods: ['GET', 'POST'], allowedHeaders: ['Authorization', 'Content-Type'] }));
+
+  app.get('/healthz', (_req, res) => res.json({ status: 'ok' }));
+  let probe, expires = 0;
+  app.get('/readyz', async (_req, res) => {
+    // Collapse frequent readiness polls into one bounded upstream request.
+    if (!probe || Date.now() >= expires) {
+      expires = Date.now() + 5000;
+      probe = Promise.all([queue?.ready(), checkStorage?.()]).then(() => true, () => false);
+    }
+    if (!await probe || closing) return res.status(503).json({ status: 'unavailable' });
+    res.json({ status: 'ready' });
+  });
   async function signIn(req, res, next) {
     const session = req.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
     try {
@@ -34,10 +73,13 @@ export function createBackend({ env, registerWebhook, resolveUser, loadWorkflow,
     }
   }
 
-  app.post('/register-webhook', signIn, express.json(), async (req, res) => {
+  app.post('/register-webhook', signIn, express.json({ limit: '4kb', inflate: false }), async (req, res) => {
     const { userId, owner, repo, token } = req.body ?? {};
-    if (!userId || !owner || !repo || !token) {
-      return res.status(400).json({ error: 'Missing userId, owner, repo or token' });
+    if (typeof userId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(userId) ||
+        typeof owner !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(owner) ||
+        typeof repo !== 'string' || !/^[a-zA-Z0-9_.-]{1,100}$/.test(repo) || ['.', '..'].includes(repo) ||
+        typeof token !== 'string' || !/^[a-zA-Z0-9_-]{1,512}$/.test(token)) {
+      return res.status(400).json({ error: 'Invalid userId, owner, repo or token' });
     }
     if (req.userId !== userId) return res.status(403).json({ error: 'Wrong session' });
     if (!env.BACKEND_URL || !env.WEBHOOK_SECRET) {
@@ -45,13 +87,15 @@ export function createBackend({ env, registerWebhook, resolveUser, loadWorkflow,
     }
     try {
       const data = await registerWebhook(userId, owner, repo, token);
-      res.json({ message: 'Webhook registered successfully', data });
+      res.json({ message: 'Webhook registered successfully', id: data.id });
     } catch {
       res.status(500).json({ error: 'Failed to register webhook' });
     }
   });
 
-  app.post('/webhooks/:userId',
+  const callbacks = ['/webhooks/:userId/:repositoryId'];
+  if (env.NODE_ENV !== 'production') callbacks.push('/webhooks/:userId');
+  app.post(callbacks,
     express.raw({ type: 'application/json', inflate: false, limit: '1mb' }),
     createWebhookHandler({ secret: env.WEBHOOK_SECRET, rules, room, queue }),
   );
@@ -73,16 +117,27 @@ export function createBackend({ env, registerWebhook, resolveUser, loadWorkflow,
     }
     next();
   });
-  app.get(runPath, (req, res) => {
+  app.get(runPath, async (req, res) => {
     // Project only the owner-visible policy. The rule also contains tokens.
     const rule = approved.get(req.params.id);
+    let runs;
+    try {
+      runs = await queue.history(req.userId, req.params.id);
+    } catch {
+      return res.status(503).json({ error: 'Cannot read workflow runs' });
+    }
     res.json({
-      runs: queue.history(req.userId, req.params.id),
+      runs,
       approval: { labels: rule.labels, ai: Boolean(rule.instruction), comment: rule.comment },
     });
   });
-  app.post(runPath + '/:runId/retry', (req, res) => {
-    const accepted = queue.retry(req.userId, req.params.id, req.params.runId);
+  app.post(runPath + '/:runId/retry', async (req, res) => {
+    let accepted;
+    try {
+      accepted = await queue.retry(req.userId, req.params.id, req.params.runId);
+    } catch {
+      return res.status(503).json({ error: 'Cannot queue retry' });
+    }
     if (!accepted) return res.status(409).json({ error: 'Run is not eligible for retry' });
     res.status(202).json({ status: 'queued' });
   });
@@ -93,10 +148,9 @@ export function createBackend({ env, registerWebhook, resolveUser, loadWorkflow,
       .json({ error: 'Request could not be processed' });
   });
 
-  async function close() {
-    const closed = new Promise(resolve => io.close(resolve));
-    await closed;
-    await queue?.close();
+  function close() {
+    closing ??= new Promise(resolve => io.close(resolve)).then(() => queue?.close());
+    return closing;
   }
   return { server, queue, close };
 }

@@ -159,3 +159,23 @@ test('an uncertain comment submission remains reserved after reopening the SQLit
   await second.tick();
   assert.deepEqual(reservations, [true, false]);
 });
+
+test('SQLite admission limits the whole batch, preserves duplicate acknowledgements and bounds retries', async t => {
+  const { start } = fixture(t);
+  const q = start(async () => ({ status: 'failed', detail: 'test' }),
+    { rules: [config, { ...config, id: 'second' }], maxPending: 1 });
+  const batch = entry();
+  batch.matches.push({ workflowId: 'second', input: { number: 1 } });
+  assert.throws(() => q.enqueue(batch), /queue full/);
+  assert.equal(q.history('owner', config.id).length, 0);
+  assert.equal(q.enqueue(entry()), 1);
+  assert.equal(q.enqueue(entry()), 0);
+  assert.throws(() => q.enqueue(entry(2)), /queue full/);
+  await q.tick();
+  const [failed] = q.history('owner', config.id);
+  assert.equal(q.enqueue(entry(2)), 1);
+  assert.throws(() => q.retry('owner', config.id, failed.id), /queue full/);
+  await q.tick();
+  assert.equal(q.retry('owner', config.id, failed.id), true);
+  assert.throws(() => start(null, { maxPending: 0 }), /WORKFLOW_MAX_PENDING/);
+});

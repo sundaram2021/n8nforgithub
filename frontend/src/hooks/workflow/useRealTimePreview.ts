@@ -88,7 +88,7 @@ export const useRealTimePreview = (
   isWorkflowRunning: boolean,
   currentWorkflow: WorkflowSchema | null
 ) => {
-  const { githubEvents, workflowEvents, nodeEvents, errorEvents } = useSocket();
+  const { githubEvents, workflowEvents, nodeEvents, errorEvents, isConnected } = useSocket();
   const { toast } = useToast();
   const [activeEvent, setActiveEvent] = useState<GitHubEvent | null>(null);
   const [actionResult, setActionResult] = useState<string | null>(null);
@@ -198,15 +198,16 @@ export const useRealTimePreview = (
 
   // Reset when workflow stops
   useEffect(() => {
-    if (!isWorkflowRunning) {
+    if (!isWorkflowRunning || !isConnected) {
       setActiveEvent(null);
       setActionResult(null);
       setProcessingNodes(new Set());
       setCompletedNodes(new Set());
     }
-  }, [isWorkflowRunning]);
+  }, [isWorkflowRunning, isConnected]);
 
   return {
+    isConnected,
     activeEvent,
     actionResult,
     processingNodes,

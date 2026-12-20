@@ -9,14 +9,12 @@ import { useToast } from '@/components/ui/use-toast';
 import { useGitHubIssues } from '@/hooks/use-github-issues';
 import { useGitHubPullRequests } from '@/hooks/use-pull-requests';
 import { useGitHubReleases } from '@/hooks/use-github-releases';
-import { Octokit } from '@octokit/rest';
+import { getOctokit, useGitHubAccess } from '@/hooks/use-github';
 import { useSupabaseAuth } from '@/hooks/use-supabase-auth';
-import { createClient } from '@supabase/supabase-js';
+import { GitHubAccess } from '@/components/GitHubAccess';
 import { WorkflowSchema, WorkflowNode } from './types';
 import { GitHubEvent } from '@/lib/socket-client';
 import { Plus, X } from 'lucide-react';
-import { supabase } from '@/lib/supabase-client';
-import { decryptToken } from '@/lib/crypto';
 
 interface GitHubUser {
     login: string;
@@ -73,8 +71,9 @@ export const ActionPreview = ({
 }: ActionPreviewProps) => {
     const { toast } = useToast();
     const { user } = useSupabaseAuth();
-    const [pat, setPat] = useState('');
-    const [octokit, setOctokit] = useState<Octokit | null>(null);
+    const revision = useGitHubAccess(user?.id);
+    const [head, setHead] = useState('');
+    const [base, setBase] = useState('');
     const [loading, setLoading] = useState(false);
     const [title, setTitle] = useState('');
     const [body, setBody] = useState('');
@@ -107,101 +106,45 @@ export const ActionPreview = ({
 
     const templateId = getTemplateId();
 
-    console.log('ActionPreview Node:', {
-        nodeId: node.id,
-        nodeData: node.data,
-        templateId,
-        label: node.data.label
-    });
-
-    // Fetch PAT from Supabase
     useEffect(() => {
-        if (user?.id) {
-            supabase
-                .from('github_pat')
-                .select('user_pat')
-                .eq('user_id', user.id)
-                .single()
-                .then(async ({ data, error }) => {
-                    if (error) {
-                        console.error('Error fetching PAT:', error);
-                        return;
-                    }
-                    if (data?.user_pat) {
-                        try {
-                            const decryptedPat = await decryptToken(data.user_pat);
-                            setPat(decryptedPat);
-                            setOctokit(new Octokit({ auth: decryptedPat }));
-                        } catch (decryptError) {
-                            console.error('Error decrypting PAT:', decryptError);
-                            toast({
-                                variant: 'destructive',
-                                title: 'Error',
-                                description: 'Failed to decrypt GitHub PAT. Please check your encryption key.'
-                            });
-                        }
-                    }
-                });
-        }
-    }, [user?.id]);
-
-    // console.log("pat", pat)
-
-    // Fetch labels and collaborators if needed
-    useEffect(() => {
-        if ((!octokit && !pat) || !templateId) return;
-
-        const fetchData = async () => {
-            try {
-                const oktokitInstance = octokit || new Octokit({ auth: pat });
-
-                if (templateId.includes('label')) {
-                    const res = await oktokitInstance.rest.issues.listLabelsForRepo({ owner, repo });
-                    setLabels(res.data.map(l => l.name));
-                }
-                if (templateId.includes('assign') || templateId.includes('reviewer')) {
-                    const res = await oktokitInstance.rest.repos.listCollaborators({ owner, repo });
-                    setCollaborators(res.data.map(u => u.login));
-                }
-            } catch (error) {
-                console.error('Error fetching data:', error);
-                toast({ variant: 'destructive', title: 'Error', description: 'Failed to fetch repository data. Please check your GitHub PAT.' });
+        setLabels([]);
+        setCollaborators([]);
+        setSelectedLabels([]);
+        setSelectedAssignees([]);
+        if (!revision || !templateId) return;
+        const controller = new AbortController();
+        const request = { signal: controller.signal };
+        async function fetchData() {
+            const github = await getOctokit();
+            if (templateId.includes('label')) {
+                const entries = await github.paginate(github.rest.issues.listLabelsForRepo, { owner, repo, request, per_page: 100 });
+                if (!controller.signal.aborted) setLabels(entries.map(label => label.name));
             }
-        };
-
-        fetchData();
-    }, [octokit, pat, templateId, owner, repo, toast]);
-
-    // Function to create a new label
-    const handleCreateLabel = async () => {
-        console.log('handleCreateLabel called', {
-            newLabelName,
-            octokit: !!octokit,
-            pat: !!pat,
-            userId: user?.id
+            if (templateId.includes('assign') || templateId.includes('reviewer')) {
+                const users = await github.paginate(github.rest.repos.listCollaborators, { owner, repo, request, per_page: 100 });
+                if (!controller.signal.aborted) setCollaborators(users.map(user => user.login));
+            }
+        }
+        fetchData().catch(() => {
+            if (!controller.signal.aborted) toast({ variant: 'destructive', title: 'Cannot load repository details', description: 'Check GitHub token permissions.' });
         });
+        return () => controller.abort();
+    }, [revision, templateId, owner, repo, toast]);
 
+    const handleCreateLabel = async () => {
         if (!newLabelName || !newLabelName.trim()) {
             toast({ variant: 'destructive', title: 'Error', description: 'Label name is required' });
             return;
         }
 
-        if (!pat) {
-            toast({ variant: 'destructive', title: 'Error', description: 'GitHub Personal Access Token not found. Please configure your GitHub PAT in settings.' });
-            return;
-        }
-
         setCreatingLabel(true);
         try {
-            // Create a fresh Octokit instance with the PAT
-            const oktokitInstance = octokit || new Octokit({ auth: pat });
+            const github = await getOctokit();
 
             const colorWithoutHash = newLabelColor.replace('#', '');
             const labelName = newLabelName.trim();
 
-            console.log('Creating label:', { owner, repo, labelName, colorWithoutHash });
-
-            await oktokitInstance.rest.issues.createLabel({
+            await github.rest.issues.createLabel({
                 owner,
                 repo,
                 name: labelName,
@@ -211,10 +154,7 @@ export const ActionPreview = ({
 
             toast({ title: 'Success', description: `Label "${labelName}" created successfully` });
 
-            // Refresh labels list
-            const res = await oktokitInstance.rest.issues.listLabelsForRepo({ owner, repo });
-            setLabels(res.data.map(l => l.name));
-
+            setLabels(previous => [...previous, labelName]);
             // Auto-select the newly created label
             setSelectedLabels([...selectedLabels, labelName]);
 
@@ -223,14 +163,8 @@ export const ActionPreview = ({
             setNewLabelColor('#' + Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0'));
             setNewLabelDescription('');
             setShowCreateLabel(false);
-        } catch (error: unknown) {
-            console.error('Error creating label:', error);
-            const errorMessage = (error as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message || (error as { message?: string })?.message || 'Failed to create label';
-            toast({
-                variant: 'destructive',
-                title: 'Error creating label',
-                description: errorMessage
-            });
+        } catch {
+            toast({ variant: 'destructive', title: 'Could not create label', description: 'Check the label name and token permissions.' });
         } finally {
             setCreatingLabel(false);
         }
@@ -242,6 +176,8 @@ export const ActionPreview = ({
             return;
         }
 
+        if (!revision || loading) return;
+        if (!window.confirm(`Run "${node.data.label}" on ${repositoryFullName}? This can change GitHub.`)) return;
         setLoading(true);
         try {
             const isIssueEvent = activeEvent.data?.issue !== undefined;
@@ -309,7 +245,7 @@ export const ActionPreview = ({
                 // PR actions
                 case 'create-pr':
                 case 'create-pull-request': {
-                    const newPR = await createPullRequest(title, body, 'main', 'feature-branch');
+                    const newPR = await createPullRequest(title, body, head.trim(), base.trim());
                     toast({ title: 'Success', description: `PR #${newPR.number} created` });
                     break;
                 }
@@ -430,16 +366,16 @@ export const ActionPreview = ({
                 default:
                     toast({ title: 'Action Preview', description: `Would execute: ${node.data.label}` });
             }
-        } catch (error) {
-            console.error('Action execution error:', error);
-            toast({ variant: 'destructive', title: 'Error', description: (error as Error).message || 'An unknown error occurred' });
-        } finally {
-            setLoading(false);
+
             setTitle('');
             setBody('');
             setComment('');
             setSelectedLabels([]);
             setSelectedAssignees([]);
+        } catch {
+            toast({ variant: 'destructive', title: 'GitHub action could not be confirmed', description: 'Check the repository and permissions before trying again.' });
+        } finally {
+            setLoading(false);
         }
     };
 
@@ -469,12 +405,19 @@ export const ActionPreview = ({
             );
         }
 
-        const needsTitleBody = ['create-issue', 'update-issue', 'create-pr', 'update-pr', 'create-release', 'update-release'].some(t => templateId.includes(t)); const needsComment = ['comment', 'approve'].some(t => templateId.includes(t));
+        const createsPR = ['create-pr', 'create-pull-request'].includes(templateId);
+        const needsTitleBody = ['create-issue', 'add-issue', 'update-issue', 'create-pr', 'create-pull-request', 'update-pr', 'update-pull-request', 'create-release', 'update-release'].some(t => templateId.includes(t)); const needsComment = ['comment', 'approve'].some(t => templateId.includes(t));
         const needsLabels = templateId.includes('label');
         const needsAssignees = templateId.includes('assign') || templateId.includes('reviewer');
 
         return (
             <div className="space-y-4">
+                {createsPR && (
+                    <div className="space-y-2">
+                        <Label>Head branch<Input value={head} onChange={event => setHead(event.target.value)} /></Label>
+                        <Label>Base branch<Input value={base} onChange={event => setBase(event.target.value)} /></Label>
+                    </div>
+                )}
                 {needsTitleBody && (
                     <>
                         <div className="space-y-1">
@@ -660,7 +603,7 @@ export const ActionPreview = ({
                         )}
                     </div>
                 )}
-                <Button onClick={handleSubmit} disabled={loading} className="w-full">
+                <Button onClick={handleSubmit} disabled={loading || (createsPR && (!head.trim() || !base.trim() || head.trim() === base.trim()))} className="w-full">
                     {loading ? 'Processing...' : 'Run on GitHub'}
                 </Button>
             </div>
@@ -690,7 +633,8 @@ export const ActionPreview = ({
                 )}
             </CardHeader>
             <CardContent className="pt-4">
-                {renderForm()}
+                {user && <GitHubAccess userId={user.id} />}
+                {revision > 0 && <div className="mt-4">{renderForm()}</div>}
             </CardContent>
         </Card>
     );

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { socket, GitHubEvent, WorkflowExecutionEvent, WorkflowNodeEvent, WorkflowErrorEvent } from '@/lib/socket-client';
 
 export const useSocket = () => {
+  const [isConnected, setIsConnected] = useState(socket.connected);
   const [githubEvents, setGithubEvents] = useState<GitHubEvent[]>([]);
   const [workflowEvents, setWorkflowEvents] = useState<WorkflowExecutionEvent[]>([]);
   const [nodeEvents, setNodeEvents] = useState<WorkflowNodeEvent[]>([]);
@@ -19,7 +20,7 @@ export const useSocket = () => {
         timestamp: event.timestamp || new Date().toISOString() // Use provided timestamp or current time
       };
 
-      setGithubEvents(prev => [transformedEvent, ...prev.slice(0, 99)]); // Keep last 100 events
+      setGithubEvents([transformedEvent]);
     };
 
     // Listen for workflow execution events
@@ -44,12 +45,17 @@ export const useSocket = () => {
       setNodeEvents(prev => [event, ...prev.slice(0, 99)]);
     };
 
+    const markConnected = () => setIsConnected(true);
     const clearEvents = () => {
+      setIsConnected(false);
       setGithubEvents([]);
       setWorkflowEvents([]);
       setNodeEvents([]);
       setErrorEvents([]);
     };
+    setIsConnected(socket.connected);
+    socket.on('connect', markConnected);
+    socket.on('connect_error', clearEvents);
     socket.on('disconnect', clearEvents);
 
     // Register event listeners
@@ -64,12 +70,14 @@ export const useSocket = () => {
 
     // Cleanup event listeners on unmount
     return () => {
+      socket.off('connect', markConnected);
+      socket.off('connect_error', clearEvents);
       socket.off('disconnect', clearEvents);
       socket.off('github_event_received', handleGitHubEvent);
       socket.off('workflow_execution_started', handleWorkflowExecutionStarted);
       socket.off('workflow_execution_completed', handleWorkflowExecutionCompleted);
-    socket.off('workflow_execution_skipped', handleWorkflowExecutionCompleted);
-    socket.off('workflow_execution_retrying', handleWorkflowExecutionCompleted);
+      socket.off('workflow_execution_skipped', handleWorkflowExecutionCompleted);
+      socket.off('workflow_execution_retrying', handleWorkflowExecutionCompleted);
       socket.off('workflow_execution_failed', handleWorkflowExecutionFailed);
       socket.off('workflow_node_processing', handleWorkflowNodeProcessing);
       socket.off('workflow_node_processed', handleWorkflowNodeProcessed);
@@ -81,6 +89,6 @@ export const useSocket = () => {
     workflowEvents,
     nodeEvents,
     errorEvents,
-    isConnected: socket.connected
+    isConnected
   };
 };

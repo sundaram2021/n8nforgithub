@@ -2,10 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { DAY, LEASE, MAX_ATTEMPTS, runAttempt, validateLimits, worker } from './queue-worker.js';
 
-const DAY = 86_400_000;
-const MAX_ATTEMPTS = 3;
-const LEASE = 45_000;
 const iso = ms => ms === null ? null : new Date(ms).toISOString();
 
 function transaction(db, perform) {
@@ -52,14 +50,18 @@ function open(path) {
 // A database can be shared by processes on the same host. Each attempt has
 // a fresh lease ID. Late responses from a previous owner cannot commit state.
 export function createQueue({ path, config, rules = [config], execute, now = Date.now,
-  notify = () => {}, concurrency = 2 }) {
-  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) {
-    throw new Error('WORKFLOW_CONCURRENCY must be an integer from 1 through 16');
-  }
+  notify = () => {}, concurrency = 2, maxPending = 10_000 }) {
+  validateLimits(concurrency, maxPending);
   const byId = new Map(rules.map(rule => [rule.id, rule]));
   const ids = [...byId.keys()];
   const scope = `workflowId IN (${ids.map(() => '?').join(',')})`;
   const db = open(path);
+
+  const pending = db.prepare(`SELECT 1 FROM runs WHERE status IN ('queued','retrying','running')
+    LIMIT 1 OFFSET ?`);
+  function checkCapacity() {
+    if (pending.get(maxPending)) throw new Error('Workflow queue full');
+  }
 
   const insert = db.prepare(`INSERT INTO runs
     (id, workflowId, userId, delivery, digest, event, number, approval, input,
@@ -77,6 +79,7 @@ export function createQueue({ path, config, rules = [config], execute, now = Dat
         count += insert.run(randomUUID(), workflowId, userId, delivery, digest, event,
           input.number, rule.approval, JSON.stringify(input), stamp, stamp, stamp).changes;
       }
+      if (count) checkCapacity();
       return count;
     });
   }
@@ -98,10 +101,14 @@ export function createQueue({ path, config, rules = [config], execute, now = Dat
     const rule = byId.get(workflowId);
     if (!rule) return false;
     const stamp = now();
-    return db.prepare(`UPDATE runs SET status='queued', manual=1, detail='Manual retry queued',
-      nextAttemptAt=?, updatedAt=? WHERE id=? AND userId=? AND workflowId=? AND approval=?
-      AND status='failed' AND manual=0 AND input IS NOT NULL AND createdAt > ?`)
-      .run(stamp, stamp, id, userId, workflowId, rule.approval, stamp - DAY).changes === 1;
+    return transaction(db, () => {
+      const changed = db.prepare(`UPDATE runs SET status='queued', manual=1, detail='Manual retry queued',
+        nextAttemptAt=?, updatedAt=? WHERE id=? AND userId=? AND workflowId=? AND approval=?
+        AND status='failed' AND manual=0 AND input IS NOT NULL AND createdAt > ?`)
+        .run(stamp, stamp, id, userId, workflowId, rule.approval, stamp - DAY).changes === 1;
+      if (changed) checkCapacity();
+      return changed;
+    });
   }
 
   function expire() {
@@ -120,7 +127,7 @@ export function createQueue({ path, config, rules = [config], execute, now = Dat
     detail=CASE WHEN confirmed THEN detail ELSE 'Worker lease expired' END,
     updatedAt=?, nextAttemptAt=CASE WHEN confirmed OR attempts >= ? OR manual THEN NULL ELSE ? END,
     input=CASE WHEN confirmed OR manual THEN NULL ELSE input END, leaseId=NULL, leaseUntil=NULL
-    WHERE status='running' AND (leaseUntil IS NULL OR leaseUntil <= ?) AND ${scope}`);
+    WHERE status='running' AND (leaseUntil IS NULL OR leaseUntil <= ?)`);
   const claim = db.prepare(`UPDATE runs SET status='running', attempts=attempts+1,
     leaseId=?, leaseUntil=?, updatedAt=?, nextAttemptAt=NULL, detail='In progress' WHERE id=(
       SELECT id FROM runs WHERE status IN ('queued','retrying') AND nextAttemptAt <= ? AND ${scope}
@@ -136,9 +143,14 @@ export function createQueue({ path, config, rules = [config], execute, now = Dat
   const finish = db.prepare(`UPDATE runs SET status=?, detail=?, updatedAt=?, nextAttemptAt=?,
     input=CASE WHEN ? THEN input ELSE NULL END, leaseId=NULL, leaseUntil=NULL ${ownership}`);
 
+  let lastSweep = -Infinity;
   async function processOne() {
     const stamp = now();
-    recover.run(MAX_ATTEMPTS, stamp, MAX_ATTEMPTS, stamp, stamp, ...ids);
+    if (stamp - lastSweep >= 60_000) {
+      expire();
+      lastSweep = stamp;
+    }
+    recover.run(MAX_ATTEMPTS, stamp, MAX_ATTEMPTS, stamp, stamp);
     const run = claim.get(randomUUID(), stamp + LEASE, stamp, stamp, ...ids);
     if (!run) return false;
     const rule = byId.get(run.workflowId);
@@ -171,67 +183,16 @@ export function createQueue({ path, config, rules = [config], execute, now = Dat
         run.detail = detail;
       },
     };
-    const heartbeat = setInterval(() => {
-      try { checkpoint.assertLease(); } catch { controller.abort(); }
-    }, LEASE / 3);
-    heartbeat.unref();
-    let result;
-    try {
-      if (run.approval !== rule.approval || run.createdAt <= now() - DAY) {
-        result = { status: 'skipped', detail: 'Approval changed or delivery expired' };
-      } else {
-        run.input = JSON.parse(run.input);
-        result = await execute(run, checkpoint, rule);
-      }
-    } catch {
-      result = { status: 'failed', detail: 'Unexpected execution error' };
-    } finally {
-      clearInterval(heartbeat);
-    }
-    if (controller.signal.aborted) return false;
-    if (run.confirmed) result = { status: 'completed', detail: run.detail };
-    const retrying = result.retryable && run.attempts < MAX_ATTEMPTS && !run.manual;
-    const status = retrying ? 'retrying' : result.status;
-    const delay = Math.max(run.attempts === 1 ? 5000 : 30000, result.delay || 0);
-    const next = retrying ? now() + delay : null;
-    const retain = retrying || (status === 'failed' && !run.manual);
-    const changed = finish.run(status, result.detail, now(), next, Number(retain),
-      run.id, run.leaseId, now()).changes;
-    if (changed) notify(run, status, result.detail, rule);
-    return changed === 1;
+    return runAttempt({
+      run, rule, execute, checkpoint, controller, notify,
+      expired: run.createdAt <= now() - DAY,
+      finish: (status, detail, delay, retain) => finish.run(status, detail, now(),
+        delay === null ? null : now() + delay, Number(retain), run.id, run.leaseId, now()).changes === 1,
+    });
   }
 
-  const active = new Set();
-  let timer, closing = false, lastSweep = -Infinity;
-  async function tick() {
-    if (closing || active.size >= concurrency) return false;
-    if (now() - lastSweep >= 60_000) {
-      expire();
-      lastSweep = now();
-    }
-    const task = processOne();
-    active.add(task);
-    try { return await task; } finally { active.delete(task); }
+  function ready() {
+    db.prepare('SELECT 1 FROM runs LIMIT 1').get();
   }
-
-  function start() {
-    if (timer || closing) return;
-    timer = setInterval(async () => {
-      try {
-        const slots = concurrency - active.size;
-        await Promise.all(Array.from({ length: slots }, () => tick()));
-      } catch {
-        console.error('Run queue error. Check database availability.');
-      }
-    }, 500);
-    timer.unref();
-  }
-
-  async function close() {
-    closing = true;
-    clearInterval(timer);
-    await Promise.allSettled(active);
-    db.close();
-  }
-  return { enqueue, history, retry, tick, start, close };
+  return { ready, enqueue, history, retry, ...worker({ concurrency, processOne, dispose: () => db.close() }) };
 }
