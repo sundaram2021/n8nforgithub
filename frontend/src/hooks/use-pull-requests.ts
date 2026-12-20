@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 import { getOctokit } from './use-github';
 import { RestEndpointMethodTypes } from '@octokit/plugin-rest-endpoint-methods';
 
@@ -6,11 +6,10 @@ type PullRequest = RestEndpointMethodTypes['pulls']['get']['response']['data'];
 type Issue = RestEndpointMethodTypes['issues']['get']['response']['data'];
 
 export const useGitHubPullRequests = (owner: string, repo: string) => {
-  const octokit = useMemo(() => getOctokit(), []);
 
   const createPullRequest = useCallback(
     async (title: string, body: string, head: string, base: string) => {
-      const octokitInstance = await octokit;
+      const octokitInstance = await getOctokit();
       const response = await octokitInstance.rest.pulls.create({
         owner,
         repo,
@@ -21,12 +20,12 @@ export const useGitHubPullRequests = (owner: string, repo: string) => {
       });
       return response.data;
     },
-    [octokit, owner, repo]
+    [owner, repo]
   );
 
   const mergePullRequest = useCallback(
     async (pullNumber: number, commitMessage?: string) => {
-      const octokitInstance = await octokit;
+      const octokitInstance = await getOctokit();
       const response = await octokitInstance.rest.pulls.merge({
         owner,
         repo,
@@ -35,12 +34,12 @@ export const useGitHubPullRequests = (owner: string, repo: string) => {
       });
       return response.data;
     },
-    [octokit, owner, repo]
+    [owner, repo]
   );
 
   const closePullRequest = useCallback(
     async (pullNumber: number) => {
-      const octokitInstance = await octokit;
+      const octokitInstance = await getOctokit();
       const response = await octokitInstance.rest.pulls.update({
         owner,
         repo,
@@ -49,12 +48,12 @@ export const useGitHubPullRequests = (owner: string, repo: string) => {
       });
       return response.data;
     },
-    [octokit, owner, repo]
+    [owner, repo]
   );
 
   const commentOnPullRequest = useCallback(
     async (pullNumber: number, body: string) => {
-      const octokitInstance = await octokit;
+      const octokitInstance = await getOctokit();
       const response = await octokitInstance.rest.issues.createComment({
         owner,
         repo,
@@ -63,12 +62,12 @@ export const useGitHubPullRequests = (owner: string, repo: string) => {
       });
       return response.data;
     },
-    [octokit, owner, repo]
+    [owner, repo]
   );
 
   const addReviewToPullRequest = useCallback(
     async (pullNumber: number, body: string, event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT' = 'COMMENT') => {
-      const octokitInstance = await octokit;
+      const octokitInstance = await getOctokit();
       const response = await octokitInstance.rest.pulls.createReview({
         owner,
         repo,
@@ -78,12 +77,12 @@ export const useGitHubPullRequests = (owner: string, repo: string) => {
       });
       return response.data;
     },
-    [octokit, owner, repo]
+    [owner, repo]
   );
 
   const addLabelToPullRequest = useCallback(
     async (pullNumber: number, labels: string[]) => {
-      const octokitInstance = await octokit;
+      const octokitInstance = await getOctokit();
       const response = await octokitInstance.rest.issues.addLabels({
         owner,
         repo,
@@ -92,12 +91,12 @@ export const useGitHubPullRequests = (owner: string, repo: string) => {
       });
       return response.data;
     },
-    [octokit, owner, repo]
+    [owner, repo]
   );
 
   const listPullRequests = useCallback(
     async (state: 'open' | 'closed' | 'all' = 'open') => {
-      const octokitInstance = await octokit;
+      const octokitInstance = await getOctokit();
       const response = await octokitInstance.rest.pulls.list({
         owner,
         repo,
@@ -105,12 +104,12 @@ export const useGitHubPullRequests = (owner: string, repo: string) => {
       });
       return response.data;
     },
-    [octokit, owner, repo]
+    [owner, repo]
   );
 
   const getPullRequest = useCallback(
     async (pullNumber: number) => {
-      const octokitInstance = await octokit;
+      const octokitInstance = await getOctokit();
       const response = await octokitInstance.rest.pulls.get({
         owner,
         repo,
@@ -118,11 +117,11 @@ export const useGitHubPullRequests = (owner: string, repo: string) => {
       });
       return response.data;
     },
-    [octokit, owner, repo]
+    [owner, repo]
   );
   const requestReviewers = useCallback(
     async (pullNumber: number, reviewers: string[], teamReviewers?: string[]) => {
-      const octokitInstance = await octokit;
+      const octokitInstance = await getOctokit();
       
       // Get PR details to check the author
       const prDetails = await octokitInstance.rest.pulls.get({
@@ -149,7 +148,7 @@ export const useGitHubPullRequests = (owner: string, repo: string) => {
       });
       return response.data;
     },
-    [octokit, owner, repo]
+    [owner, repo]
   );
 
 

@@ -32,7 +32,7 @@ export const WorkflowActions = ({
                     disabled={isSaving || isWorkflowRunning}
                 >
                     <Save className="mr-2 h-4 w-4" />
-                    <span className="hidden xs:inline">
+                    <span className="hidden sm:inline">
                         {isSaving ? "Saving..." : "Save"}
                     </span>
                 </Button>
@@ -42,18 +42,20 @@ export const WorkflowActions = ({
             <Button
                 size="sm"
                 className={`flex items-center ${isWorkflowRunning ? 'bg-destructive hover:bg-destructive/90' : 'bg-success text-success-foreground hover:bg-success/90'}`}
+                title="Watch live events. Server-side labeling is configured separately."
+                aria-label={isWorkflowRunning ? 'Stop preview' : 'Start preview'}
                 onClick={handleRun}
                 disabled={!hasWorkflowId}
             >
                 {isWorkflowRunning ? (
                     <>
                         <Square className="mr-2 h-4 w-4" />
-                        <span className="hidden xs:inline">Stop Workflow</span>
+                        <span className="hidden sm:inline">Stop Preview</span>
                     </>
                 ) : (
                     <>
                         <Play className="mr-2 h-4 w-4" />
-                        <span className="hidden xs:inline">Run Workflow</span>
+                        <span className="hidden sm:inline">Start Preview</span>
                     </>
                 )}
             </Button>

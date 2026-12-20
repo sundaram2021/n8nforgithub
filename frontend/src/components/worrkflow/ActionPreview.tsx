@@ -52,15 +52,6 @@ interface TypedGitHubEvent extends GitHubEvent {
     data: GitHubEventData;
 }
 
-interface UserInputData {
-    title?: string;
-    body?: string;
-    comment?: string;
-    selectedLabels?: string[];
-    selectedAssignees?: string[];
-    [key: string]: string | string[] | undefined;
-}
-
 interface ActionPreviewProps {
     node: WorkflowNode;
     activeEvent: TypedGitHubEvent;
@@ -69,10 +60,6 @@ interface ActionPreviewProps {
     currentWorkflow: WorkflowSchema | null;
     isProcessing?: boolean;
     isCompleted?: boolean;
-    isExecuting?: boolean;
-    isExecuted?: boolean;
-    isPendingInput?: boolean;
-    onSubmitUserInput?: (inputData: UserInputData) => void;
 }
 
 export const ActionPreview = ({
@@ -83,10 +70,6 @@ export const ActionPreview = ({
     currentWorkflow,
     isProcessing = false,
     isCompleted = false,
-    isExecuting = false,
-    isExecuted = false,
-    isPendingInput = false,
-    onSubmitUserInput
 }: ActionPreviewProps) => {
     const { toast } = useToast();
     const { user } = useSupabaseAuth();
@@ -478,9 +461,9 @@ export const ActionPreview = ({
             return (
                 <div className="text-sm text-muted-foreground">
                     <p className="mb-2">Action: <strong>{node.data.label}</strong></p>
-                    <p className="text-xs">This action will be executed when the workflow runs.</p>
+                    <p className="text-xs">This node has no action template.</p>
                     <Button onClick={handleSubmit} disabled={loading} className="mt-4 w-full">
-                        {loading ? 'Processing...' : 'Execute Action'}
+                        {loading ? 'Processing...' : 'Run on GitHub'}
                     </Button>
                 </div>
             );
@@ -678,14 +661,14 @@ export const ActionPreview = ({
                     </div>
                 )}
                 <Button onClick={handleSubmit} disabled={loading} className="w-full">
-                    {loading ? 'Processing...' : 'Execute Action'}
+                    {loading ? 'Processing...' : 'Run on GitHub'}
                 </Button>
             </div>
         );
     };
 
     return (
-        <Card className={`border border-border shadow-sm ${isProcessing ? 'ring-2 ring-yellow-500 animate-pulse' : ''} ${isCompleted ? 'ring-2 ring-green-500' : ''} ${isPendingInput ? 'ring-2 ring-blue-500' : ''}`}>
+        <Card className={`border border-border shadow-sm ${isProcessing ? 'ring-2 ring-yellow-500 animate-pulse' : ''} ${isCompleted ? 'ring-2 ring-green-500' : ''}`}>
             <CardHeader className="bg-muted/50">
                 <CardTitle className="text-md flex items-center justify-between flex-wrap gap-2">
                     <span>{node.data.label}</span>
@@ -700,21 +683,6 @@ export const ActionPreview = ({
                                 Completed
                             </span>
                         )}
-                        {isPendingInput && (
-                            <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
-                                Requires Input
-                            </span>
-                        )}
-                        {isExecuting && !isPendingInput && (
-                            <span className="text-xs bg-yellow-100 text-yellow-800 px-2 py-1 rounded">
-                                Executing...
-                            </span>
-                        )}
-                        {isExecuted && (
-                            <span className="text-xs bg-green-100 text-green-800 px-2 py-1 rounded">
-                                Executed
-                            </span>
-                        )}
                     </div>
                 </CardTitle>
                 {node.data.description && (
@@ -722,14 +690,7 @@ export const ActionPreview = ({
                 )}
             </CardHeader>
             <CardContent className="pt-4">
-                {isPendingInput ? (
-                    <div className="space-y-4">
-                        <p className="text-sm text-blue-600 font-medium">This action requires your input:</p>
-                        {renderForm()}
-                    </div>
-                ) : (
-                    renderForm()
-                )}
+                {renderForm()}
             </CardContent>
         </Card>
     );

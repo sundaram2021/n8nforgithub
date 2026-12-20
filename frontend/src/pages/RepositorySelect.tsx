@@ -31,7 +31,7 @@ const RepositorySelect = () => {
   const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRepo, setSelectedRepo] = useState<string | null>(null);
-  const { user } = useSupabaseAuth()
+  const { user, session } = useSupabaseAuth()
   const { repositories, isLoading, error } = useGitHubRepos();
 
   const filteredRepos = repositories.filter(repo =>
@@ -43,7 +43,7 @@ const RepositorySelect = () => {
 
   const connectRepo = async (token?: string) => {
     if (!selectedRepo) return;
-    if (!userId) {
+    if (!userId || !session?.access_token) {
       throw new Error('User not authenticated');
     }
 
@@ -58,7 +58,7 @@ const RepositorySelect = () => {
     const response = await fetch(`${import.meta.env.VITE_BACKEND_URL}/register-webhook`, {
       method: 'POST',
       body: JSON.stringify({ userId, owner, repo, token }),
-      headers: { 'Content-Type': 'application/json' }
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` }
     });
 
     console.log(`Backend response status: ${response.status}`);

@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useSocket } from '@/hooks/use-socket';
 import { useToast } from '@/components/ui/use-toast';
-import { WorkflowSchema, WorkflowElement, WorkflowNode } from '@/components/worrkflow/types';
-import { GitHubEvent as SocketGitHubEvent, WorkflowExecutionEvent, WorkflowNodeEvent, WorkflowErrorEvent } from '@/lib/socket-client';
+import { WorkflowSchema } from '@/components/worrkflow/types';
+import { WorkflowExecutionEvent, WorkflowNodeEvent, WorkflowErrorEvent } from '@/lib/socket-client';
 
 interface GitHubIssueData {
   number: number;
@@ -47,17 +47,17 @@ const normalizeEventName = (eventName: string | undefined): string => {
 // Helper function to check if events match
 const eventsMatch = (event1: string | undefined, event2: string | undefined): boolean => {
   if (!event1 || !event2) return false;
-  
+
   const normalized1 = normalizeEventName(event1);
   const normalized2 = normalizeEventName(event2);
-  
+
   // Direct match
   if (normalized1 === normalized2) return true;
-  
+
   // Check for common variations
   const event1Parts = event1.toLowerCase().split(/[_\s-]/);
   const event2Parts = event2.toLowerCase().split(/[_\s-]/);
-  
+
   // Check if one contains the other
   if (event1Parts.some(part => event2Parts.includes(part))) {
     // For issues: "issues", "issue_opened", "Issue Opened" should all match
@@ -79,7 +79,7 @@ const eventsMatch = (event1: string | undefined, event2: string | undefined): bo
       }
     }
   }
-  
+
   return false;
 };
 
@@ -97,61 +97,18 @@ export const useRealTimePreview = (
 
   // Get the most recent GitHub event
   useEffect(() => {
-    console.log('🔍 useRealTimePreview - Checking conditions:', {
-      githubEventsLength: githubEvents.length,
-      isWorkflowRunning,
-      hasCurrentWorkflow: !!currentWorkflow,
-      triggerEvent: currentWorkflow?.trigger_event
-    });
-
-    if (githubEvents.length > 0) {
-      const latestEvent = githubEvents[0] as SocketGitHubEvent;
-      console.log('📨 Latest GitHub Event:', {
-        event: latestEvent.event,
-        repository: latestEvent.repository,
-        timestamp: latestEvent.timestamp,
-        data: latestEvent.data
-      });
-
-      if (isWorkflowRunning && currentWorkflow && latestEvent.event) {
-        console.log('🔎 Comparing events:', {
-          incomingEvent: latestEvent.event,
-          triggerEvent: currentWorkflow.trigger_event,
-          eventsMatch: eventsMatch(latestEvent.event, currentWorkflow.trigger_event)
-        });
-
-        // Check if this event matches our workflow trigger
-        if (eventsMatch(latestEvent.event, currentWorkflow.trigger_event)) {
-          const convertedEvent: GitHubEvent = {
-            event: latestEvent.event,
-            data: latestEvent.data as GitHubEventData,
-            repository: latestEvent.repository,
-            timestamp: latestEvent.timestamp
-          };
-          
-          console.log('✅ Event matched! Setting active event:', convertedEvent);
-          setActiveEvent(convertedEvent);
-          
-          toast({
-            title: 'New GitHub Event Received',
-            description: `${latestEvent.event} event in ${latestEvent.repository}`,
-            duration: 5000,
-          });
-        } else {
-          console.log('❌ Event did not match workflow trigger');
-        }
-      } else {
-        console.log('⏸️ Workflow not running, no current workflow, or event data missing');
-      }
-    }
-  }, [githubEvents, isWorkflowRunning, currentWorkflow, toast]);
+    const latest = githubEvents[0];
+    if (!isWorkflowRunning || !currentWorkflow || !latest ||
+        latest.repository !== repositoryFullName ||
+        !eventsMatch(latest.event, currentWorkflow.trigger_event)) return;
+    setActiveEvent({ ...latest, data: latest.data as GitHubEventData });
+  }, [githubEvents, isWorkflowRunning, currentWorkflow, repositoryFullName]);
 
   // Handle workflow execution events
   useEffect(() => {
     if (workflowEvents.length > 0 && isWorkflowRunning) {
       const latestEvent = workflowEvents[0] as WorkflowExecutionEvent;
-      console.log('⚙️ Workflow execution event:', latestEvent);
-      
+
       if (currentWorkflow && latestEvent.workflowId === currentWorkflow.id) {
         if (latestEvent.event === 'workflow_execution_started') {
           toast({
@@ -172,18 +129,18 @@ export const useRealTimePreview = (
   useEffect(() => {
     if (nodeEvents.length > 0 && isWorkflowRunning) {
       const latestEvent = nodeEvents[0] as WorkflowNodeEvent;
-      console.log('🔧 Node event:', latestEvent);
-      
+
       if (currentWorkflow && latestEvent.workflowId === currentWorkflow.id) {
         // Update node status
         if (latestEvent.status === 'processing') {
+          setActionResult(null);
           setProcessingNodes(prev => new Set(prev).add(latestEvent.nodeId));
           setCompletedNodes(prev => {
             const newSet = new Set(prev);
             newSet.delete(latestEvent.nodeId);
             return newSet;
           });
-          
+
           toast({
             title: 'Node Processing',
             description: `Node "${latestEvent.nodeName}" is processing`,
@@ -195,7 +152,7 @@ export const useRealTimePreview = (
             return newSet;
           });
           setCompletedNodes(prev => new Set(prev).add(latestEvent.nodeId));
-          
+
           // Set action result if available
           if (latestEvent.result) {
             if (latestEvent.result.title) {
@@ -204,7 +161,7 @@ export const useRealTimePreview = (
               setActionResult(`${latestEvent.nodeName}: Created item #${latestEvent.result.id}`);
             }
           }
-          
+
           toast({
             title: 'Node Completed',
             description: `Node "${latestEvent.nodeName}" has completed`,
@@ -218,9 +175,10 @@ export const useRealTimePreview = (
   useEffect(() => {
     if (errorEvents.length > 0 && isWorkflowRunning) {
       const latestEvent = errorEvents[0] as WorkflowErrorEvent;
-      console.log('❌ Error event:', latestEvent);
-      
+
       if (currentWorkflow && latestEvent.workflowId === currentWorkflow.id) {
+        setProcessingNodes(new Set());
+        setActionResult(null);
         toast({
           title: 'Workflow Execution Failed',
           description: `Error: ${latestEvent.error}`,
@@ -233,7 +191,6 @@ export const useRealTimePreview = (
   // Reset when workflow stops
   useEffect(() => {
     if (!isWorkflowRunning) {
-      console.log('🛑 Workflow stopped, resetting state');
       setActiveEvent(null);
       setActionResult(null);
       setProcessingNodes(new Set());

@@ -29,25 +29,12 @@ export async function saveWorkflow({
     workflowId = uuidv4(), // Generate UUID if not provided (for new workflows)
 }: SaveWorkflowParams): Promise<SaveWorkflowResponse> {
     try {
-        // Fetch user ID from Supabase session if not provided
-        if (!userId) {
-            const { data: { session } } = await supabase.auth.getSession();
-            if (!session) throw new Error('No active session');
-            userId = session.user.id;
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session || (userId && userId !== session.user.id)) {
+            throw new Error('Sign in before saving a workflow.');
         }
+        userId = session.user.id;
 
-        // Check if user exists in github_tokens table
-        const { data: tokenData, error: tokenError } = await supabase
-            .from('github_tokens')
-            .select('user_id')
-            .eq('user_id', userId)
-            .single();
-
-        // If user doesn't exist in github_tokens, throw an error
-        if (tokenError || !tokenData) {
-            throw new Error('User not authenticated with GitHub. Please connect your GitHub account first.');
-        }
-        
         // Prepare data: elements as JSONB for storage
         const workflowData = {
             id: workflowId,

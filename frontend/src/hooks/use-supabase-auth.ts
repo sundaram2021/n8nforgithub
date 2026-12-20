@@ -29,28 +29,8 @@ export const useSupabaseAuth = () => {
 
     useEffect(() => {
         const { data: { subscription } } = supabase.auth.onAuthStateChange(
-            async (event, session) => {
+            (_, session) => {
                 queryClient.setQueryData(['supabase', 'session'], session);
-                
-                // When a user signs in, save their GitHub token to the github_tokens table
-                if (event === 'SIGNED_IN' && session?.user && session?.provider_token) {
-                    try {
-                        const { error } = await supabase
-                            .from('github_tokens')
-                            .upsert({
-                                user_id: session.user.id,
-                                access_token: session.provider_token,
-                            }, {
-                                onConflict: 'user_id'
-                            });
-                        
-                        if (error) {
-                            console.error('Error saving GitHub token:', error.message);
-                        }
-                    } catch (error) {
-                        console.error('Error saving GitHub token to database:', error);
-                    }
-                }
             }
         );
 
@@ -65,15 +45,10 @@ export const useSupabaseAuth = () => {
                 provider: 'github',
                 options: {
                     redirectTo: `${window.location.origin}/dashboard`,
-                    scopes: 'admin:repo_hook,repo',
                 },
             });
             if (error) throw error;
             return data;
-        },
-        onSuccess: async (data) => {
-            // After successful GitHub sign-in, we'll handle token storage
-            // The actual token saving will happen in the auth state change listener
         },
         onError: (error) => {
             console.error('Error signing in with GitHub:', error.message);
@@ -82,20 +57,6 @@ export const useSupabaseAuth = () => {
 
     const { mutate: signOut, isPending: isSigningOut } = useMutation({
         mutationFn: async () => {
-            // First delete the user's token from github_tokens table
-            const { data: { session } } = await supabase.auth.getSession();
-            if (session?.user?.id) {
-                const { error: deleteError } = await supabase
-                    .from('github_tokens')
-                    .delete()
-                    .eq('user_id', session.user.id);
-                
-                if (deleteError) {
-                    console.error('Error deleting GitHub token:', deleteError.message);
-                }
-            }
-            
-            // Then sign out from Supabase
             const { error: signOutError } = await supabase.auth.signOut();
             if (signOutError) throw signOutError;
         },

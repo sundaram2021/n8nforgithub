@@ -11,22 +11,6 @@ export const useWorkflow = (owner?: string, reponame?: string, workflowId?: stri
   const { currentWorkflow, elements: reduxElements } = useSelector((state: { workflow: { currentWorkflow: WorkflowSchema | null, elements: WorkflowElement[] } }) => state.workflow);
   const [isWorkflowRunning, setIsWorkflowRunning] = useState(false);
 
-  // Handle page refresh with warning when workflow is running
-  useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (isWorkflowRunning) {
-        e.preventDefault();
-        e.returnValue = "Workflow is currently running. Refreshing will stop the workflow. Are you sure you want to continue?";
-        return "Workflow is currently running. Refreshing will stop the workflow. Are you sure you want to continue?";
-      }
-    };
-
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => {
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-    };
-  }, [isWorkflowRunning]);
-
   // Load workflow data when component mounts
   useEffect(() => {
     const loadWorkflowData = async () => {

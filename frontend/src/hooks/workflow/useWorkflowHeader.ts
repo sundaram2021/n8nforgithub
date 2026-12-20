@@ -67,7 +67,7 @@ export const useWorkflowHeader = (
     const slug = slugify(workflowName);
     if (slug) next.set("workflow", slug);
     else next.delete("workflow");
-    setSearchParams(next, { replace: true });
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
   }, [workflowName, searchParams, setSearchParams]);
 
   const handleSave = async () => {

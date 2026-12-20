@@ -50,77 +50,13 @@ const Dashboard = () => {
     setIsSaving(true);
 
     try {
-      // Debug environment
-      console.log("Environment check:", {
-        hasSupabaseUrl: !!import.meta.env.VITE_SUPABASE_URL,
-        hasSupabaseKey: !!import.meta.env.VITE_SUPABASE_ANON_KEY,
-        hasEncryptionKey: !!import.meta.env.VITE_ENCRYPTION_KEY,
-        supabaseUrl: import.meta.env.VITE_SUPABASE_URL?.slice(0, 30) + '...',
-        userId: user?.id
-      });
-
-      // Check Supabase connection
-      const { data: connectionTest, error: connError } = await supabase
-        .from('github_pat')
-        .select('count')
-        .limit(1);
-
-      console.log("Supabase connection test:", { connectionTest, connError });
-
-      if (connError) {
-        throw new Error(`Supabase connection failed: ${connError.message}`);
-      }
-
-      console.log("Step 1: Getting encryption key...");
-
-      // Add timeout to encryption key retrieval
-      const keyPromise = getEncryptionKey();
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Encryption key timeout')), 5000)
-      );
-      const key = await Promise.race([keyPromise, timeoutPromise]) as CryptoKey;
-
-      console.log("Step 2: Encrypting token...");
-      const encrypted = await encrypt(githubToken, key);
-
-      console.log("Step 3: Saving to database with timeout...");
-
-      // Wrap the entire database operation in a timeout
-      const saveOperation = async () => {
-        console.log("Attempting direct insert/update...");
-
-        // Try the simplest possible upsert
-        const { data, error } = await supabase
-          .from('github_pat')
-          .upsert({
-            user_id: user.id,
-            user_pat: encrypted
-          })
-          .select();
-
-        console.log("Upsert result:", { data, error });
-
-        if (error) {
-          console.error("Supabase save error details:", {
-            message: error.message,
-            details: error.details,
-            hint: error.hint,
-            code: error.code
-          });
-          throw new Error(`Failed to save token: ${error.message}`);
-        }
-
-        return data;
-      };
-
-      // Add 10 second timeout for database operations
-      const dbTimeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Database operation timeout - Check Supabase RLS policies and network connection')), 10000)
-      );
-
-      const data = await Promise.race([saveOperation(), dbTimeoutPromise]);
-
-      console.log("Step 4: Token saved successfully:", data);
+      const key = await getEncryptionKey();
+      const encrypted = await encrypt(githubToken.trim(), key);
+      const { error } = await supabase.from('github_pat').upsert(
+        { user_id: user.id, user_pat: encrypted },
+        { onConflict: 'user_id' },
+      ).abortSignal(AbortSignal.timeout(10000));
+      if (error) throw new Error(error.message);
 
       toast({
         title: "Success",

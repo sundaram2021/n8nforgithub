@@ -22,7 +22,7 @@ export const WorkflowName = ({ initialName = "draft", onNameChange }: WorkflowNa
         const slug = slugify(name);
         if (slug) next.set("workflow", slug);
         else next.delete("workflow");
-        setSearchParams(next, { replace: true });
+        if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
     }, [name, searchParams, setSearchParams]);
 
     // Update parent component with name changes

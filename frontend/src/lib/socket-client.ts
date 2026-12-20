@@ -1,7 +1,23 @@
 import { io, Socket } from 'socket.io-client';
 
-// Create a socket connection to the backend
-const socket: Socket = io(import.meta.env.VITE_BACKEND_URL);
+import { supabase } from './supabase-client';
+
+const socket: Socket = io(import.meta.env.VITE_BACKEND_URL, { autoConnect: false });
+let currentToken: string | undefined;
+
+// A reconnect after a token refresh must use the new session.
+const { data: { subscription } } = supabase.auth.onAuthStateChange((_, session) => {
+  const accessToken = session?.access_token;
+  if (accessToken === currentToken) return;
+  currentToken = accessToken;
+  socket.disconnect();
+  socket.auth = accessToken ? { accessToken } : {};
+  if (accessToken) socket.connect();
+});
+if (import.meta.hot) import.meta.hot.dispose(() => {
+  subscription.unsubscribe();
+  socket.disconnect();
+});
 
 // Event types for type safety
 export interface GitHubEvent {
@@ -53,8 +69,3 @@ socket.on('disconnect', () => {
 
 // Export the socket instance and typed event listeners
 export { socket };
-
-// Helper function to join a user room
-export const joinUserRoom = (userId: string) => {
-  socket.emit('join', userId);
-};

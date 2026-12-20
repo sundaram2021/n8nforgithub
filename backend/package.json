@@ -5,6 +5,7 @@
   "main": "./src/index.js",
   "type": "module",
   "scripts": {
+    "test": "node --test",
     "start": "node --watch ./src/index.js",
     "build": "echo 'Building backend application...' && npm install"
   },

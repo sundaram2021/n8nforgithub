@@ -1,16 +1,9 @@
-import { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EventDetails } from './EventDetails';
 import { ActionPreview } from './ActionPreview';
 import { useRealTimePreview } from '@/hooks/workflow/useRealTimePreview';
-import { useWorkflowExecution } from '@/hooks/workflow/useWorkflowExecution';
-import { WorkflowElement, WorkflowSchema, WorkflowNode } from './types';
+import { WorkflowSchema, WorkflowNode } from './types';
 import { getActionNodes } from './utils';
-import { useSocket } from '@/hooks/use-socket';
-import { useToast } from '@/components/ui/use-toast';
-import { useGitHubIssues } from '@/hooks/use-github-issues';
-import { useGitHubPullRequests } from '@/hooks/use-pull-requests';
-import { useGitHubReleases } from '@/hooks/use-github-releases';
 
 interface RealTimePreviewProps {
     repositoryFullName: string;
@@ -30,88 +23,7 @@ export default function RealTimePreview({
         completedNodes
     } = useRealTimePreview(repositoryFullName, isWorkflowRunning, currentWorkflow);
 
-    const {
-        isExecuting,
-        currentEvent,
-        executedNodes,
-        pendingUserInput,
-        submitUserInput,
-        actionNodes,
-        checkIfNodeRequiresUserInput,
-        getUserInputType
-    } = useWorkflowExecution(currentWorkflow, isWorkflowRunning, repositoryFullName);
-
-    const { workflowEvents, nodeEvents, errorEvents } = useSocket();
-    const { toast } = useToast();
-    const [owner, repo] = repositoryFullName.split('/');
-    const { createIssue, commentOnIssue, assignIssue, labelIssue, updateIssue, closeIssue } = useGitHubIssues(owner, repo);
-    const { createPullRequest, commentOnPullRequest, addLabelToPullRequest, addReviewToPullRequest, mergePullRequest, closePullRequest } = useGitHubPullRequests(owner, repo);
-    const { createRelease, updateRelease, deleteRelease } = useGitHubReleases(owner, repo);
-
-    // Handle workflow execution events
-    useEffect(() => {
-        if (workflowEvents.length > 0 && isWorkflowRunning && currentWorkflow) {
-            const latestEvent = workflowEvents[0];
-
-            if (latestEvent.workflowId === currentWorkflow.id) {
-                if (latestEvent.event === 'workflow_execution_started') {
-                    toast({
-                        title: 'Workflow Started',
-                        description: `Workflow "${latestEvent.workflowName}" has started execution`,
-                    });
-                } else if (latestEvent.event === 'workflow_execution_completed') {
-                    toast({
-                        title: 'Workflow Completed',
-                        description: `Workflow "${latestEvent.workflowName}" completed successfully`,
-                    });
-                }
-            }
-        }
-    }, [workflowEvents, isWorkflowRunning, currentWorkflow, toast]);
-
-    // Handle node execution events
-    useEffect(() => {
-        if (nodeEvents.length > 0 && isWorkflowRunning && currentWorkflow) {
-            const latestEvent = nodeEvents[0];
-
-            if (latestEvent.workflowId === currentWorkflow.id) {
-                if (latestEvent.status === 'processing') {
-                    toast({
-                        title: 'Node Processing',
-                        description: `Node "${latestEvent.nodeName}" is being processed`,
-                    });
-                } else if (latestEvent.status === 'completed') {
-                    toast({
-                        title: 'Node Completed',
-                        description: `Node "${latestEvent.nodeName}" completed successfully`,
-                    });
-
-                    // If this node requires user input and it's completed, show success message
-                    if (pendingUserInput?.nodeId === latestEvent.nodeId) {
-                        toast({
-                            title: 'Action Executed',
-                            description: `Action "${latestEvent.nodeName}" executed successfully with your input`,
-                        });
-                    }
-                }
-            }
-        }
-    }, [nodeEvents, isWorkflowRunning, currentWorkflow, toast, pendingUserInput]);
-
-    // Handle error events
-    useEffect(() => {
-        if (errorEvents.length > 0 && isWorkflowRunning && currentWorkflow) {
-            const latestEvent = errorEvents[0];
-
-            if (latestEvent.workflowId === currentWorkflow.id) {
-                toast({
-                    title: 'Workflow Error',
-                    description: latestEvent.error,
-                    variant: 'destructive',
-                });
-            }
-        }
-    }, [errorEvents, isWorkflowRunning, currentWorkflow, toast]);
+    const actionNodes = getActionNodes(currentWorkflow);
 
     if (!isWorkflowRunning) {
         return (
@@ -121,7 +33,7 @@ export default function RealTimePreview({
                 </CardHeader>
                 <CardContent>
                     <p className="text-muted-foreground text-center py-4">
-                        Start the workflow to see real-time previews
+                        Start the preview to see incoming GitHub events.
                     </p>
                 </CardContent>
             </Card>
@@ -148,14 +60,16 @@ export default function RealTimePreview({
             <CardHeader>
                 <CardTitle>Real-time Preview</CardTitle>
                 <p className="text-sm text-muted-foreground">
-                    Event: {activeEvent.event} | Repository: {activeEvent.repository}
+                    {activeEvent.repository} · {activeEvent.event}
                 </p>
             </CardHeader>
             <CardContent className="flex-1 overflow-y-auto">
                 <div className="space-y-4">
                     <EventDetails activeEvent={activeEvent} />
 
-                    {/* Preview actions in BFS order */}
+                    <p className="text-sm text-muted-foreground">
+                        Manual actions below update GitHub. Stopping this preview leaves server automation unchanged.
+                    </p>
                     {actionNodes.map((node: WorkflowNode) => (
                         <ActionPreview
                             key={node.id}
@@ -166,10 +80,6 @@ export default function RealTimePreview({
                             currentWorkflow={currentWorkflow}
                             isProcessing={processingNodes.has(node.id)}
                             isCompleted={completedNodes.has(node.id)}
-                            isExecuting={isExecuting}
-                            isExecuted={executedNodes.has(node.id)}
-                            isPendingInput={pendingUserInput?.nodeId === node.id}
-                            onSubmitUserInput={submitUserInput}
                         />
                     ))}
 
